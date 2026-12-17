@@ -1,0 +1,28 @@
+# Closures: each counter keeps its own private `count`
+fn make_counter() {
+    let count = 0
+    fn increment() {
+        count = count + 1
+        return count
+    }
+    return increment
+}
+
+let a = make_counter()
+let b = make_counter()
+print("a:", a(), a(), a())   # 1 2 3
+print("b:", b())             # 1 -- b has its own count
+
+# Functions are values: pass them to other functions
+fn map(xs, f) {
+    let out = []
+    let i = 0
+    while i < len(xs) {
+        push(out, f(xs[i]))
+        i = i + 1
+    }
+    return out
+}
+
+fn square(x) { return x * x }
+print(map([1, 2, 3, 4, 5], square))   # [1, 4, 9, 16, 25]

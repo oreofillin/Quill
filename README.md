@@ -1,84 +1,119 @@
 # Quill
 
-Quill is a small, dynamically typed programming language with an interpreter written from scratch in Python. It uses no parser generators and no libraries beyond the standard library.
+Quill is a small, dynamically typed programming language with an interpreter written from scratch in Python. It uses no parser generators and no dependencies beyond the standard library.
 
-The goal is to show the full path code takes from text to execution:
+The project shows the full path code takes from text to execution:
 
 ```
 source text  →  Lexer  →  tokens  →  Parser  →  AST  →  Interpreter  →  result
 ```
 
-> **Status:** in active development. The lexer and parser are complete. The interpreter is next (see [Roadmap](#roadmap)).
-
-## A taste of Quill
-
-This is the syntax Quill targets once all stages are done:
-
 ```quill
-# Variables and arithmetic
-let price = 100 + 25 * 3 - 4
-
-# Functions are values
-fn fib(n) {
-    if n < 2 {
-        return n
+fn make_counter() {
+    let count = 0
+    fn increment() {
+        count = count + 1
+        return count
     }
-    return fib(n - 1) + fib(n - 2)
+    return increment
 }
 
-# Control flow
-let i = 0
-while i < 10 {
-    print("fib(" + str(i) + ") = " + str(fib(i)))
-    i = i + 1
-}
-
-if price >= 150 and not false {
-    print("big: " + str(price))
-}
+let a = make_counter()
+let b = make_counter()
+print("a:", a(), a(), a())   # a: 1 2 3
+print("b:", b())             # b: 1  (b has its own count)
 ```
 
-## Language features
+## Quick start
 
-| Feature            | Syntax                                  | Status  |
-|--------------------|-----------------------------------------|---------|
-| Numbers            | `42`, `3.14`                            | Lexer ✅ |
-| Strings            | `"hello\n"` with `\n \t \" \\` escapes  | Lexer ✅ |
-| Booleans / nil     | `true`, `false`, `nil`                  | Lexer ✅ |
-| Arithmetic         | `+ - * / %`                             | Lexer ✅ |
-| Comparison         | `== != < <= > >=`                       | Lexer ✅ |
-| Logic              | `and`, `or`, `not`                      | Lexer ✅ |
-| Variables          | `let x = 5`, `x = x + 1`                | Parser ✅ |
-| Control flow       | `if` / `else if` / `else`, `while`      | Parser ✅ |
-| Functions          | `fn name(a, b) { return a + b }`        | Parser ✅ |
-| Lists              | `[1, 2, 3]`, `xs[0]`, `xs[0] = 5`       | Parser ✅ |
-| Comments           | `# to end of line`                      | Lexer ✅ |
+Requires Python 3.9+. Nothing to install.
+
+```bash
+python3 quill.py examples/fib.quill      # run a program
+python3 quill.py                         # interactive REPL
+python3 -m unittest discover -s tests -t .   # run the 53 tests
+```
+
+```
+$ python3 quill.py
+Quill REPL. Type 'exit' or press Ctrl-D to quit.
+quill> let n = 6 / 2
+quill> fn sq(x) {
+  ...    return x * x
+  ...  }
+quill> sq(n)
+9
+quill> [1, "two", nil]
+[1, "two", nil]
+```
+
+## The language
+
+| Feature        | Example                                               |
+|----------------|-------------------------------------------------------|
+| Numbers        | `42`, `3.14`, `7 / 2` → `3.5`, `6 / 2` → `3`          |
+| Strings        | `"hello\n"`, `"a" + "b"`, `"hi"[0]`                   |
+| Booleans / nil | `true`, `false`, `nil`                                |
+| Operators      | `+ - * / %`, `== != < <= > >=`, `and or not`          |
+| Variables      | `let x = 5`, `x = x + 1`                              |
+| Control flow   | `if` / `else if` / `else`, `while`                    |
+| Functions      | `fn add(a, b) { return a + b }`, recursion, closures  |
+| Lists          | `[1, 2, 3]`, `xs[0]`, `xs[-1]`, `xs[0] = 5`, `a + b`  |
+| Comments       | `# to end of line`                                    |
+
+**Built-ins:** `print(...)`, `str(x)`, `num(s)`, `len(x)`, `push(list, x)`, `pop(list)`, `type(x)`, `input(prompt)`, `clock()`
+
+### Semantics, and why
+
+- **Only `false` and `nil` are falsy.** `0`, `""` and `[]` are truthy, as in Ruby and Lua. A count of zero is never confused with "missing."
+- **No implicit type conversion.** `"x = " + 5` is an error with a hint to use `str()`, not a surprise like JavaScript's `"x = 5"`.
+- **Equality is type-strict.** `true == 1` is `false` (Python says `True`), while `1 == 1.0` is `true`.
+- **`and` / `or` short-circuit and return values**, so `name or "anonymous"` works.
+- **Lexical scoping with closures.** A function sees the variables where it was *defined*, not where it was called.
+- **No semicolons.** Statements end where the grammar says they do. A call's `(` must be on the same line as the function name, so a line starting with `(` always begins a new statement.
+
+### Error messages
+
+Every error, whether syntax or runtime, points to the exact line and column:
+
+```
+Runtime error at line 2, col 14: Can't add string and number. Use str() to convert
+  2 | print("x = " + x)
+    |              ^
+```
+
+```
+Syntax error at line 3, col 1: Expected ')' after arguments, but found '}'
+  3 | }
+    | ^
+```
+
+Runaway recursion is caught and reported as `Stack overflow: too much recursion`, not a Python crash.
 
 ## How it works
 
-### 1. Lexer ([`lexer.py`](lexer.py))
+| File | Role | Lines |
+|------|------|-------|
+| [`lexer.py`](lexer.py) | Source text → tokens | ~250 |
+| [`parser.py`](parser.py) | Tokens → AST (recursive descent) | ~340 |
+| [`nodes.py`](nodes.py) | AST node definitions + tree printer | ~210 |
+| [`interpreter.py`](interpreter.py) | Walks the AST and runs it | ~440 |
+| [`quill.py`](quill.py) | CLI: run files, REPL | ~100 |
+| [`errors.py`](errors.py) | Shared error type with source-line display | ~30 |
 
-The lexer reads source code one character at a time and groups characters into **tokens**, the "words" of the language:
+### 1. Lexer
+
+The lexer reads characters one at a time and groups them into **tokens**, each tagged with its line and column:
 
 ```
-let x = 10 + 2
-→ [LET, IDENT('x'), EQUAL, NUMBER(10), PLUS, NUMBER(2), EOF]
+let x = 10 + 2   →   [LET, IDENT('x'), EQUAL, NUMBER(10), PLUS, NUMBER(2), EOF]
 ```
 
-Each token records the **line and column** where it starts, so every error later in the pipeline can point to the exact spot in your code:
+It is built on two primitives, `peek()` (look ahead) and `advance()` (consume). Looking ahead is how it tells `=` from `==`. A whole word is read before checking it against the keyword table, so `letter` is never split into `let` + `ter`.
 
-```
-[line 2, col 11] Unexpected character '@'
-```
+### 2. Parser
 
-Design notes:
-- **Two primitives, `peek()` and `advance()`.** The lexer looks at the next character before consuming it. That is how it tells `=` from `==` and `<` from `<=`.
-- **Keywords are looked up after reading a whole word.** The lexer reads `letter` as one word and only then checks it against the keyword table, so `letter` never gets split into `let` + `ter`.
-- **Integers and floats stay distinct.** `5` lexes as an int and `5.0` as a float, and `5.` followed by a non-digit is not a decimal.
-
-### 2. Parser ([`parser.py`](parser.py), [`nodes.py`](nodes.py))
-
-A hand-written **recursive-descent** parser turns tokens into an **abstract syntax tree (AST)**. There is one method per grammar rule, and each precedence level calls the next-tighter level for its operands, so the call stack itself encodes precedence:
+A hand-written **recursive-descent** parser builds an **abstract syntax tree**. There is one method per grammar rule, and each precedence level calls the next-tighter one for its operands, so the call stack itself encodes precedence:
 
 ```
 or → and → not → equality → comparison → term (+ -) → factor (* / %) → unary → call/index → primary
@@ -94,49 +129,45 @@ ExprStmt
         └── Literal 3
 ```
 
-`*` sits deeper in the tree than `+`, so it is evaluated first.
+`*` sits deeper in the tree than `+`, so it is evaluated first. Binary operators are left-associative (`10 - 3 - 2` → `(10 - 3) - 2`) via a loop. Assignment is right-associative (`a = b = 1`) via recursion. `return` outside a function is rejected at parse time.
 
-Design notes:
-- **Binary operators are left-associative** (`10 - 3 - 2` → `(10 - 3) - 2`), via a loop. **Assignment is right-associative** (`a = b = 1`), via recursion.
-- **`not` binds looser than `==`**, as in Python, so `not a == b` means `not (a == b)`.
-- **No semicolons.** A call `(` or index `[` must be on the same line as the thing before it, so a line starting with `(` always starts a new statement.
-- **Assignment targets are checked after parsing.** The parser reads `xs[0] = 5` as an ordinary expression, and only when it sees `=` does it check that the left side is assignable. That gives a clear error for `5 = x`.
-- **Errors say what was expected and what was found:**
-  ```
-  [line 1, col 5] Expected a variable name after 'let', but found '='
-  [line 3, col 1] Expected '}' to close the block opened at line 1
-  ```
+### 3. Interpreter
 
-### 3. Interpreter (planned)
+A **tree-walking interpreter** with one method per node type: `eval_Binary`, `exec_While`, and so on. Quill values map directly onto Python values (`int`, `str`, `list`, `None`, ...), with a `QuillFunction` class for user functions.
 
-A tree-walking interpreter that evaluates the AST, with lexical scoping, closures, and runtime errors that report line numbers.
+- **Scopes** are a chain of `Environment` objects. Each holds a dict and a link to its parent, and variable lookup walks outward.
+- **Closures** come from a function capturing the environment it was defined in. Calls create a new scope whose parent is that captured environment, not the caller's.
+- **`return`** is implemented as an exception (`ReturnSignal`), so it can unwind through any number of nested blocks and loops in one step.
 
-## Running it
+## Examples
 
-Requires Python 3.9+. No dependencies.
+| File | Shows |
+|------|-------|
+| [`examples/fib.quill`](examples/fib.quill) | Recursion, loops |
+| [`examples/fizzbuzz.quill`](examples/fizzbuzz.quill) | `if` / `else if` chains, `%` |
+| [`examples/closures.quill`](examples/closures.quill) | Closures, functions as values, `map` |
+| [`examples/sort.quill`](examples/sort.quill) | Lists, in-place mutation, bubble sort |
+
+## Tests
+
+53 tests cover each stage: precedence and associativity, scoping and closures, type-strict equality, every runtime error message and its location, and that every example program runs.
 
 ```bash
-# See the lexer tokenize a sample program
-python3 lexer.py
-
-# See the parser build ASTs (or pass your own code)
-python3 parser.py
-python3 parser.py "not x == 5 and y < 3"
-
-# Run the test suite
 python3 -m unittest discover -s tests -t .
 ```
 
 ## Roadmap
 
 - [x] **Lexer**: tokens, keywords, strings with escapes, comments, line/col errors
-- [x] **Parser**: precedence climbing via recursive descent, statements, AST, helpful errors
-- [ ] **Interpreter**: arithmetic, variables, scopes, control flow
-- [ ] **Functions**: definitions, calls, recursion, closures
-- [ ] **REPL**: interactive `quill` prompt
-- [ ] **Run files**: `python3 quill.py examples/fib.quill`
-- [ ] **Test suite**: unit tests for each stage (lexer + parser done)
-- [ ] **Built-ins**: `print`, `str`, `len`, lists
+- [x] **Parser**: recursive descent, statements, AST, helpful errors
+- [x] **Interpreter**: arithmetic, variables, scopes, control flow
+- [x] **Functions**: definitions, calls, recursion, closures
+- [x] **REPL** with multi-line input, and running `.quill` files
+- [x] **Test suite** for every stage
+- [ ] `for x in list` loops and `break` / `continue`
+- [ ] Maps / dictionaries: `{"key": value}`
+- [ ] Anonymous functions: `fn(x) { x * 2 }`
+- [ ] Static resolver pass to catch undefined variables before running
 
 ## Why build a language?
 
