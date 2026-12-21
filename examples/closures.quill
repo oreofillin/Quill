@@ -16,10 +16,8 @@ print("b:", b())             # 1 -- b has its own count
 # Functions are values: pass them to other functions
 fn map(xs, f) {
     let out = []
-    let i = 0
-    while i < len(xs) {
-        push(out, f(xs[i]))
-        i = i + 1
+    for x in xs {
+        push(out, f(x))
     }
     return out
 }

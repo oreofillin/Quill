@@ -40,6 +40,14 @@ def sexpr(node):
     if isinstance(node, N.FnDef):
         params = " ".join(p.value for p in node.params)
         return f"(fn {node.name.value} ({params}) {sexpr(node.body)})"
+    if isinstance(node, N.For):
+        return f"(for {node.var.value} {sexpr(node.iterable)} {sexpr(node.body)})"
+    if isinstance(node, N.Break):
+        return "(break)"
+    if isinstance(node, N.Continue):
+        return "(continue)"
+    if isinstance(node, N.MapLiteral):
+        return "(map" + "".join(f" ({sexpr(k)} {sexpr(v)})" for k, v in node.pairs) + ")"
     if isinstance(node, N.Return):
         return "(return)" if node.value is None else f"(return {sexpr(node.value)})"
     raise TypeError(node)
@@ -120,6 +128,31 @@ class StatementTests(unittest.TestCase):
         self.assertEqual(p("fn f() {\n return\n x\n}"), "(fn f () {(return) x})")
 
 
+class NewSyntaxTests(unittest.TestCase):
+    def test_for(self):
+        self.assertEqual(p("for x in xs { print(x) }"), "(for x xs {(call print x)})")
+        self.assertEqual(p("for i in range(3) { }"), "(for i (call range 3) {})")
+
+    def test_break_continue(self):
+        self.assertEqual(p("while true { break }"), "(while true {(break)})")
+        self.assertEqual(p("for x in xs { if x { continue } }"),
+                         "(for x xs {(if x {(continue)})})")
+
+    def test_maps(self):
+        self.assertEqual(p('let m = {"a": 1, "b": 2,}'), "(let m (map ('a' 1) ('b' 2)))")
+        self.assertEqual(p("let m = {}"), "(let m (map))")
+        self.assertEqual(p('f({"k": [1]})'), "(call f (map ('k' [1])))")
+
+    def test_brace_at_statement_start(self):
+        self.assertEqual(p('{"a": 1}'), "(map ('a' 1))")      # map
+        self.assertEqual(p("{[1]: 2}"), "(map ([1] 2))")       # map, complex key
+        self.assertEqual(p("{ x }"), "{x}")                    # block
+        self.assertEqual(p("{}"), "{}")                        # empty block
+
+    def test_map_in_condition(self):
+        self.assertEqual(p("if m == {} { }"), "(if (== m (map)) {})")
+
+
 class ErrorTests(unittest.TestCase):
     def test_errors(self):
         cases = [
@@ -132,6 +165,13 @@ class ErrorTests(unittest.TestCase):
             ("fn f(a, a) {}", "Duplicate parameter 'a'"),
             ("if x\nprint(1)", "Expected '{' to start a block"),
             ("while x {\n  y\n", "close the block opened at line 1"),
+            ("break", "Can't use 'break' outside a loop"),
+            ("if x { continue }", "Can't use 'continue' outside a loop"),
+            ("while x { fn f() { break } }", "Can't use 'break' outside a loop"),
+            ("for 1 in xs { }", "Expected a loop variable name after 'for'"),
+            ("for x xs { }", "Expected 'in' after 'for x'"),
+            ('let m = {"a" 1}', "Expected ':' after map key"),
+            ('let m = {"a": 1', "Expected '}' to close the map"),
         ]
         for src, msg in cases:
             with self.subTest(src=src), self.assertRaises(ParseError) as ctx:

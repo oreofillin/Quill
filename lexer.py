@@ -10,6 +10,8 @@ sense -- that's the parser's job.
 from dataclasses import dataclass
 from enum import Enum, auto
 
+from errors import QuillError
+
 
 class TokenType(Enum):
     # Literals
@@ -25,6 +27,7 @@ class TokenType(Enum):
     LBRACKET = auto()
     RBRACKET = auto()
     COMMA = auto()
+    COLON = auto()
     PLUS = auto()
     MINUS = auto()
     STAR = auto()
@@ -47,6 +50,10 @@ class TokenType(Enum):
     IF = auto()
     ELSE = auto()
     WHILE = auto()
+    FOR = auto()
+    IN = auto()
+    BREAK = auto()
+    CONTINUE = auto()
     TRUE = auto()
     FALSE = auto()
     NIL = auto()
@@ -64,6 +71,10 @@ KEYWORDS = {
     "if": TokenType.IF,
     "else": TokenType.ELSE,
     "while": TokenType.WHILE,
+    "for": TokenType.FOR,
+    "in": TokenType.IN,
+    "break": TokenType.BREAK,
+    "continue": TokenType.CONTINUE,
     "true": TokenType.TRUE,
     "false": TokenType.FALSE,
     "nil": TokenType.NIL,
@@ -80,6 +91,7 @@ SINGLE_CHAR = {
     "[": TokenType.LBRACKET,
     "]": TokenType.RBRACKET,
     ",": TokenType.COMMA,
+    ":": TokenType.COLON,
     "+": TokenType.PLUS,
     "-": TokenType.MINUS,
     "*": TokenType.STAR,
@@ -109,11 +121,8 @@ class Token:
         return f"{self.type.name}({self.value!r})"
 
 
-class LexError(Exception):
-    def __init__(self, message, line, col):
-        super().__init__(f"[line {line}, col {col}] {message}")
-        self.line = line
-        self.col = col
+class LexError(QuillError):
+    kind = "Syntax error"
 
 
 class Lexer:

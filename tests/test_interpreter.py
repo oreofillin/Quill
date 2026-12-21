@@ -1,0 +1,349 @@
+import glob
+import os
+import unittest
+
+from interpreter import Interpreter, QuillRuntimeError
+from parser import ParseError, parse
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def run(src):
+    """Run a Quill program; return (printed lines, value of last expression)."""
+    lines = []
+    result = Interpreter(output=lines.append).run(parse(src))
+    return lines, result
+
+
+def ev(src):
+    return run(src)[1]
+
+
+def out(src):
+    return run(src)[0]
+
+
+class ArithmeticTests(unittest.TestCase):
+    def test_precedence(self):
+        self.assertEqual(ev("100 + 25 * 3 - 4"), 171)
+        self.assertEqual(ev("(1 + 2) * 3"), 9)
+        self.assertEqual(ev("10 - 3 - 2"), 5)
+        self.assertEqual(ev("-2 * 3"), -6)
+        self.assertEqual(ev("7 % 3"), 1)
+
+    def test_division(self):
+        self.assertEqual(ev("6 / 2"), 3)
+        self.assertIs(type(ev("6 / 2")), int)
+        self.assertEqual(ev("7 / 2"), 3.5)
+        self.assertEqual(ev("1.5 * 2"), 3.0)
+
+    def test_strings_and_lists(self):
+        self.assertEqual(ev('"ab" + "cd"'), "abcd")
+        self.assertEqual(ev("[1] + [2, 3]"), [1, 2, 3])
+
+
+class LogicTests(unittest.TestCase):
+    def test_comparison(self):
+        self.assertIs(ev("1 < 2"), True)
+        self.assertIs(ev('"apple" < "banana"'), True)
+        self.assertIs(ev("2 >= 2"), True)
+
+    def test_equality_is_type_strict(self):
+        self.assertIs(ev("1 == 1.0"), True)
+        self.assertIs(ev("true == 1"), False)      # unlike Python
+        self.assertIs(ev('1 == "1"'), False)
+        self.assertIs(ev("nil == false"), False)
+        self.assertIs(ev("[1, [2]] == [1, [2]]"), True)
+        self.assertIs(ev("[1] != [2]"), True)
+
+    def test_truthiness(self):
+        # Only false and nil are falsy.
+        for src, expected in [("0", True), ('""', True), ("[]", True),
+                              ("nil", False), ("false", False)]:
+            with self.subTest(src=src):
+                self.assertIs(ev(f"not not {src}"), expected)
+
+    def test_short_circuit_returns_values(self):
+        boom = "fn boom() { return 1 / 0 }\n"       # would crash if called
+        self.assertEqual(ev('nil or "default"'), "default")
+        self.assertEqual(ev('"set" or "default"'), "set")
+        self.assertIsNone(ev(boom + "nil and boom()"))
+        self.assertIs(ev(boom + "true or boom()"), True)
+
+
+class VariableAndScopeTests(unittest.TestCase):
+    def test_let_and_assign(self):
+        self.assertEqual(ev("let x = 1\nx = x + 41\nx"), 42)
+        self.assertEqual(ev("let a = 0\nlet b = 0\na = b = 7\na + b"), 14)
+
+    def test_block_scope_shadows(self):
+        self.assertEqual(out("let x = 1\n{ let x = 2\n print(x) }\nprint(x)"), ["2", "1"])
+
+    def test_assignment_reaches_outer_scope(self):
+        self.assertEqual(ev("let x = 1\n{ x = 2 }\nx"), 2)
+
+
+class ControlFlowTests(unittest.TestCase):
+    def test_if_else_chain(self):
+        src = 'fn f(n) { if n < 0 { return "neg" } else if n == 0 { return "zero" } else { return "pos" } }\n'
+        self.assertEqual(out(src + "print(f(-1), f(0), f(5))"), ["neg zero pos"])
+
+    def test_while(self):
+        self.assertEqual(ev("let i = 0\nlet s = 0\nwhile i < 5 { s = s + i\n i = i + 1 }\ns"), 10)
+
+
+class FunctionTests(unittest.TestCase):
+    def test_recursion(self):
+        src = "fn fib(n) { if n < 2 { return n }\n return fib(n - 1) + fib(n - 2) }\nfib(20)"
+        self.assertEqual(ev(src), 6765)
+
+    def test_implicit_nil_return(self):
+        self.assertIsNone(ev("fn f() { 1 }\nf()"))
+        self.assertIsNone(ev("fn f() { return }\nf()"))
+
+    def test_return_from_inside_loop(self):
+        src = "fn first_over(xs, n) { let i = 0\n while true { if xs[i] > n { return xs[i] }\n i = i + 1 } }\n"
+        self.assertEqual(ev(src + "first_over([1, 5, 9], 3)"), 5)
+
+    def test_closures_keep_private_state(self):
+        src = """
+fn make_counter() {
+    let count = 0
+    fn inc() {
+        count = count + 1
+        return count
+    }
+    return inc
+}
+let a = make_counter()
+let b = make_counter()
+a()
+a()
+print(a(), b())
+"""
+        self.assertEqual(out(src), ["3 1"])
+
+    def test_lexical_not_dynamic_scope(self):
+        # `show` sees the global x where it was defined, not the caller's local x.
+        src = 'let x = "global"\nfn show() { return x }\nfn caller() { let x = "local"\n return show() }\ncaller()'
+        self.assertEqual(ev(src), "global")
+
+    def test_functions_are_values(self):
+        src = "fn twice(f, x) { return f(f(x)) }\nfn inc(n) { return n + 1 }\ntwice(inc, 5)"
+        self.assertEqual(ev(src), 7)
+
+    def test_deep_recursion(self):
+        src = "fn depth(n) { if n == 0 { return 0 }\n return 1 + depth(n - 1) }\ndepth(500)"
+        self.assertEqual(ev(src), 500)
+
+
+class ListTests(unittest.TestCase):
+    def test_indexing(self):
+        self.assertEqual(ev("let xs = [10, 20, 30]\nxs[0] + xs[-1]"), 40)
+        self.assertEqual(ev('"hello"[1]'), "e")
+
+    def test_index_assign_mutates(self):
+        self.assertEqual(ev("let xs = [1, 2]\nxs[1] = 99\nxs"), [1, 99])
+
+    def test_lists_are_shared_references(self):
+        self.assertEqual(ev("let a = [1]\nlet b = a\npush(b, 2)\na"), [1, 2])
+
+
+class BuiltinTests(unittest.TestCase):
+    def test_print_formats_values(self):
+        self.assertEqual(out('print(1, "a", true, nil, [1, "b", nil])'),
+                         ['1 a true nil [1, "b", nil]'])
+        self.assertEqual(out("print()"), [""])
+
+    def test_conversions(self):
+        self.assertEqual(ev("str(42) + \"!\""), "42!")
+        self.assertEqual(ev('num("42") + num("0.5")'), 42.5)
+        self.assertEqual(ev('type(1) + type("") + type(nil) + type(len)'), "numberstringnilfunction")
+
+    def test_list_builtins(self):
+        self.assertEqual(ev("let xs = []\npush(xs, 1)\npush(xs, 2)\npop(xs) + len(xs)"), 3)
+
+    def test_input_is_injectable(self):
+        interp = Interpreter(output=lambda s: None, input_fn=lambda prompt: "Ada")
+        self.assertEqual(interp.run(parse('"hi " + input("name? ")')), "hi Ada")
+
+
+class RuntimeErrorTests(unittest.TestCase):
+    def test_errors(self):
+        cases = [
+            ('"a" + 1', "Can't add string and number. Use str() to convert"),
+            ("nil + 1", "Can't add nil and number"),
+            ("1 - true", "Operator '-' needs two numbers, got number and bool"),
+            ("-\"x\"", "Can't negate a string"),
+            ('1 < "2"', "Can't compare number and string"),
+            ("1 / 0", "Division by zero"),
+            ("5 % 0", "Division by zero"),
+            ("let x = 5\nx()", "Can only call functions, not a number"),
+            ("fn f(a) {}\nf(1, 2)", "f() takes 1 argument but got 2"),
+            ("[1, 2][5]", "Index 5 out of range for list of length 2"),
+            ("[1][1.5]", "Index must be a whole number"),
+            ("[1][true]", "Index must be a whole number, got bool"),
+            ("5[0]", "Can't index into a number"),
+            ('let s = "hi"\ns[0] = "H"', "Strings can't be changed in place"),
+            ("pop([])", "pop() from an empty list"),
+            ('num("abc")', "Can't convert \"abc\" to a number"),
+            ("len(5)", "len() needs a string, list, or map"),
+            ("fn f() { return f() }\nf()", "Stack overflow"),
+        ]
+        for src, msg in cases:
+            with self.subTest(src=src), self.assertRaises(QuillRuntimeError) as ctx:
+                run(src)
+            self.assertIn(msg, str(ctx.exception))
+
+    def test_error_location(self):
+        with self.assertRaises(QuillRuntimeError) as ctx:
+            run('let x = 1\nprint("x" + x)')
+        self.assertEqual((ctx.exception.line, ctx.exception.col), (2, 11))
+
+    def test_return_outside_function_is_syntax_error(self):
+        with self.assertRaises(ParseError) as ctx:
+            parse("return 5")
+        self.assertIn("outside a function", str(ctx.exception))
+
+    def test_scope_restored_after_error(self):
+        interp = Interpreter(output=lambda s: None)
+        with self.assertRaises(QuillRuntimeError):
+            interp.run(parse("fn f() { let inner = 1\n return 1 / 0 }\nf()"))
+        self.assertIs(interp.env, interp.globals)   # REPL stays usable
+
+
+class ExampleProgramTests(unittest.TestCase):
+    def test_examples_run_cleanly(self):
+        files = sorted(glob.glob(os.path.join(ROOT, "examples", "*.quill")))
+        self.assertTrue(files)
+        for path in files:
+            with self.subTest(example=os.path.basename(path)):
+                with open(path) as f:
+                    run(f.read())
+
+    def test_fizzbuzz_output(self):
+        with open(os.path.join(ROOT, "examples", "fizzbuzz.quill")) as f:
+            lines, _ = run(f.read())
+        self.assertEqual(lines[:5], ["1", "2", "Fizz", "4", "Buzz"])
+        self.assertEqual(lines[14], "FizzBuzz")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ForLoopTests(unittest.TestCase):
+    def test_for_over_list_string_map(self):
+        self.assertEqual(out("for x in [1, 2, 3] { print(x * 10) }"), ["10", "20", "30"])
+        self.assertEqual(out('for c in "hi" { print(c) }'), ["h", "i"])
+        self.assertEqual(out('for k in {"a": 1, "b": 2} { print(k) }'), ["a", "b"])
+
+    def test_range(self):
+        self.assertEqual(ev("range(4)"), [0, 1, 2, 3])
+        self.assertEqual(ev("range(2, 5)"), [2, 3, 4])
+        self.assertEqual(ev("range(10, 0, -3)"), [10, 7, 4, 1])
+        self.assertEqual(ev("let s = 0\nfor i in range(101) { s = s + i }\ns"), 5050)
+
+    def test_loop_var_is_scoped_to_loop(self):
+        self.assertEqual(ev('let x = "outer"\nfor x in [1, 2] { }\nx'), "outer")
+
+    def test_mutating_list_during_loop_is_safe(self):
+        self.assertEqual(ev("let xs = [1, 2]\nfor x in xs { push(xs, x) }\nxs"), [1, 2, 1, 2])
+
+    def test_each_iteration_gets_fresh_variable(self):
+        # Closures made in a loop capture that iteration's value, not the last one.
+        src = """
+let fns = []
+for i in [1, 2, 3] {
+    fn get() { return i }
+    push(fns, get)
+}
+print(fns[0](), fns[1](), fns[2]())
+"""
+        self.assertEqual(out(src), ["1 2 3"])
+
+
+class BreakContinueTests(unittest.TestCase):
+    def test_break(self):
+        self.assertEqual(out("for x in range(10) { if x == 3 { break }\n print(x) }"),
+                         ["0", "1", "2"])
+        self.assertEqual(ev("let i = 0\nwhile true { i = i + 1\n if i == 5 { break } }\ni"), 5)
+
+    def test_continue(self):
+        self.assertEqual(out("for x in range(6) { if x % 2 == 0 { continue }\n print(x) }"),
+                         ["1", "3", "5"])
+        src = "let i = 0\nlet s = 0\nwhile i < 5 { i = i + 1\n if i == 3 { continue }\n s = s + i }\ns"
+        self.assertEqual(ev(src), 12)
+
+    def test_break_only_exits_innermost_loop(self):
+        src = """
+for i in range(3) {
+    for j in range(3) {
+        if j == 1 { break }
+        print(str(i) + str(j))
+    }
+}
+"""
+        self.assertEqual(out(src), ["00", "10", "20"])
+
+    def test_return_from_inside_for(self):
+        src = "fn find(xs, t) { for i in range(len(xs)) { if xs[i] == t { return i } }\n return -1 }\n"
+        self.assertEqual(out(src + 'print(find(["a", "b"], "b"), find([], 1))'), ["1 -1"])
+
+
+class MapTests(unittest.TestCase):
+    def test_literal_and_index(self):
+        self.assertEqual(ev('let m = {"a": 1, "b": 2}\nm["a"] + m["b"]'), 3)
+        self.assertEqual(ev("{1: \"one\"}[1]"), "one")
+        self.assertEqual(ev("{}"), None)  # `{}` as a statement is an empty block
+        self.assertEqual(ev("let m = {}\nm"), {})
+
+    def test_map_statement_in_repl_style(self):
+        self.assertEqual(ev('{"a": 1}'), {"a": 1})
+        self.assertEqual(ev('{1 + 1: "two"}'), {2: "two"})      # complex key
+        self.assertEqual(ev('{"a": 1}["a"]'), 1)
+        self.assertEqual(ev("let x = 1\n{ x = 2 }\nx"), 2)       # still a block
+
+    def test_assign_and_update(self):
+        self.assertEqual(ev('let m = {}\nm["x"] = 1\nm["x"] = m["x"] + 1\nm'), {"x": 2})
+
+    def test_builtins(self):
+        src = 'let m = {"a": 1, "b": 2}\n'
+        self.assertEqual(ev(src + "keys(m)"), ["a", "b"])
+        self.assertEqual(ev(src + "values(m)"), [1, 2])
+        self.assertEqual(ev(src + "len(m)"), 2)
+        self.assertIs(ev(src + 'has(m, "a")'), True)
+        self.assertIs(ev(src + 'has(m, "z")'), False)
+        self.assertEqual(ev(src + 'remove(m, "a")\nm'), {"b": 2})
+
+    def test_equality_and_printing(self):
+        self.assertIs(ev('{"a": [1]} == {"a": [1]}'), True)
+        self.assertIs(ev('{"a": 1} == {"a": 2}'), False)
+        self.assertEqual(out('print({"a": 1, 2: "b", "c": [nil]})'), ['{"a": 1, 2: "b", "c": [nil]}'])
+        self.assertEqual(ev("type({})"), "map")
+
+    def test_word_count(self):
+        src = """
+let counts = {}
+for w in ["a", "b", "a", "c", "a"] {
+    if has(counts, w) { counts[w] = counts[w] + 1 } else { counts[w] = 1 }
+}
+counts
+"""
+        self.assertEqual(ev(src), {"a": 3, "b": 1, "c": 1})
+
+    def test_errors(self):
+        cases = [
+            ('{"a": 1}["b"]', 'Key "b" not found in map'),
+            ("{[1]: 2}", "Map keys must be strings or numbers, got list"),
+            ("{true: 2}", "Map keys must be strings or numbers, got bool"),
+            ('remove({}, "x")', 'Key "x" not found'),
+            ("keys([1])", "keys() needs a map, got list"),
+            ("for x in 5 { }", "Can't loop over a number"),
+            ("range(1, 2, 0)", "step can't be zero"),
+            ("range(1.5)", "range() needs whole numbers"),
+        ]
+        for src, msg in cases:
+            with self.subTest(src=src), self.assertRaises(QuillRuntimeError) as ctx:
+                run(src)
+            self.assertIn(msg, str(ctx.exception))

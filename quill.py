@@ -9,7 +9,7 @@ Quill command-line entry point.
 import sys
 
 from errors import QuillError
-from interpreter import Interpreter, stringify
+from interpreter import Interpreter, QuillRuntimeError, stringify
 from lexer import TokenType, tokenize
 from parser import ParseError, Parser
 
@@ -34,7 +34,8 @@ def run_file(path):
         run_source(source, Interpreter())
     except QuillError as e:
         print(e.pretty(source), file=sys.stderr)
-        return EX_DATAERR if e.kind == "Syntax error" else EX_SOFTWARE
+        # Runtime errors -> 70; syntax/name errors (caught before running) -> 65
+        return EX_SOFTWARE if isinstance(e, QuillRuntimeError) else EX_DATAERR
     except KeyboardInterrupt:
         print("\nInterrupted", file=sys.stderr)
         return 130
@@ -55,7 +56,7 @@ def needs_more_input(source):
 
 def repl():
     print("Quill REPL. Type 'exit' or press Ctrl-D to quit.")
-    interpreter = Interpreter()
+    interpreter = Interpreter(repl=True)
     while True:
         try:
             source = input("quill> ")

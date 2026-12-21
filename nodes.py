@@ -10,7 +10,7 @@ Two families:
 """
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from lexer import Token
 
@@ -26,15 +26,21 @@ class Literal(Expr):
     value: object          # int, float, str, bool, or None (nil)
 
 
+# `depth` is filled in by the resolver (resolver.py): how many scopes up the
+# variable lives, or None for a global. The interpreter uses it to jump straight
+# to the right scope instead of searching by name.
+
 @dataclass
 class Variable(Expr):
     name: Token
+    depth: Optional[int] = field(default=None, compare=False, repr=False)
 
 
 @dataclass
 class Assign(Expr):
     name: Token
     value: Expr
+    depth: Optional[int] = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -69,6 +75,12 @@ class Call(Expr):
 class ListLiteral(Expr):
     bracket: Token
     items: List[Expr]
+
+
+@dataclass
+class MapLiteral(Expr):
+    brace: Token
+    pairs: List[Tuple[Expr, Expr]]
 
 
 @dataclass
@@ -119,6 +131,24 @@ class If(Stmt):
 class While(Stmt):
     condition: Expr
     body: Block
+
+
+@dataclass
+class For(Stmt):
+    var: Token
+    in_token: Token        # for error locations ("Can't loop over a number")
+    iterable: Expr
+    body: Block
+
+
+@dataclass
+class Break(Stmt):
+    keyword: Token
+
+
+@dataclass
+class Continue(Stmt):
+    keyword: Token
 
 
 @dataclass
@@ -177,6 +207,11 @@ def _describe(node):
         return "Call", [("callee: ", node.callee)] + [("arg: ", a) for a in node.args]
     if isinstance(node, ListLiteral):
         return "List", [("", i) for i in node.items]
+    if isinstance(node, MapLiteral):
+        kids = []
+        for k, v in node.pairs:
+            kids += [("key: ", k), ("value: ", v)]
+        return "Map", kids
     if isinstance(node, Index):
         return "Index", [("target: ", node.target), ("index: ", node.index)]
     if isinstance(node, IndexAssign):
@@ -194,6 +229,12 @@ def _describe(node):
         return "If", kids
     if isinstance(node, While):
         return "While", [("cond: ", node.condition), ("body: ", node.body)]
+    if isinstance(node, For):
+        return f"For {node.var.value}", [("in: ", node.iterable), ("body: ", node.body)]
+    if isinstance(node, Break):
+        return "Break", []
+    if isinstance(node, Continue):
+        return "Continue", []
     if isinstance(node, FnDef):
         params = ", ".join(p.value for p in node.params)
         return f"FnDef {node.name.value}({params})", [("", node.body)]

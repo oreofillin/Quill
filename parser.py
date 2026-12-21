@@ -8,11 +8,13 @@ The call stack itself encodes precedence -- no tables required.
 Grammar, loosest to tightest binding:
 
     program     → statement* EOF
-    statement   → letStmt | fnDef | ifStmt | whileStmt | returnStmt | block | exprStmt
+    statement   → letStmt | fnDef | ifStmt | whileStmt | forStmt
+                | "break" | "continue" | returnStmt | block | exprStmt
     letStmt     → "let" IDENT "=" expression
     fnDef       → "fn" IDENT "(" params? ")" block
     ifStmt      → "if" expression block ( "else" ( ifStmt | block ) )?
     whileStmt   → "while" expression block
+    forStmt     → "for" IDENT "in" expression block
     returnStmt  → "return" expression?
     block       → "{" statement* "}"
 
@@ -28,26 +30,29 @@ Grammar, loosest to tightest binding:
     unary       → "-" unary | postfix
     postfix     → primary ( "(" args? ")" | "[" expression "]" )*
     primary     → NUMBER | STRING | "true" | "false" | "nil" | IDENT
-                | "(" expression ")" | "[" args? "]"
+                | "(" expression ")" | "[" args? "]" | "{" pairs? "}"
 
 Quill has no semicolons. To keep that unambiguous, a call "(" or index "["
 must start on the same line as the thing being called/indexed.
 """
 
+from errors import QuillError
 from lexer import TokenType as T, tokenize
 import nodes as N
 
 
-class ParseError(Exception):
+class ParseError(QuillError):
+    kind = "Syntax error"
+
     def __init__(self, message, token):
-        super().__init__(f"[line {token.line}, col {token.col}] {message}")
+        super().__init__(message, token.line, token.col)
         self.token = token
 
 
 # Human-friendly names for tokens in error messages.
 _TOKEN_TEXT = {
     T.LPAREN: "'('", T.RPAREN: "')'", T.LBRACE: "'{'", T.RBRACE: "'}'",
-    T.LBRACKET: "'['", T.RBRACKET: "']'", T.COMMA: "','", T.EQUAL: "'='",
+    T.LBRACKET: "'['", T.RBRACKET: "']'", T.COMMA: "','", T.EQUAL: "'='", T.COLON: "':'",
     T.IDENT: "a name", T.NUMBER: "a number", T.STRING: "a string",
     T.EOF: "end of file",
 }
@@ -65,6 +70,8 @@ class Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.pos = 0
+        self.fn_depth = 0     # how many `fn` bodies we're inside (for `return` checks)
+        self.loop_depth = 0   # how many loops we're inside (for `break`/`continue`)
 
     # ------------------------------------------------------------ helpers
     # Same peek/advance pattern as the lexer, but over tokens, not chars.
@@ -121,11 +128,32 @@ class Parser:
             return self.if_statement()
         if self.match(T.WHILE):
             return self.while_statement()
+        if self.match(T.FOR):
+            return self.for_statement()
+        if self.match(T.BREAK, T.CONTINUE):
+            return self.loop_control()
         if self.match(T.RETURN):
             return self.return_statement()
-        if self.check(T.LBRACE):
+        if self.check(T.LBRACE) and not self.looks_like_map():
             return self.block()
         return N.ExprStmt(self.expression())
+
+    def looks_like_map(self):
+        """At the start of a statement, `{` is a block -- unless it's a map
+        literal like `{"a": 1}`. Speculatively parse one expression after the
+        `{` and see if a `:` follows, then rewind. (A block can never contain
+        `expr :`, so this is unambiguous.)"""
+        saved = self.pos
+        try:
+            self.advance()  # "{"
+            if self.check(T.RBRACE):
+                return False    # `{}` as a statement is an empty block
+            self.expression()
+            return self.check(T.COLON)
+        except ParseError:
+            return False
+        finally:
+            self.pos = saved
 
     def let_statement(self):
         name = self.expect(T.IDENT, "Expected a variable name after 'let'")
@@ -145,7 +173,17 @@ class Parser:
                 if not self.match(T.COMMA):
                     break
         self.expect(T.RPAREN, "Expected ')' after parameters")
-        return N.FnDef(name, params, self.block())
+        # A function body is a fresh context: a `break` inside it can't
+        # escape to a loop *around* the function definition.
+        outer_loop_depth = self.loop_depth
+        self.fn_depth += 1
+        self.loop_depth = 0
+        try:
+            body = self.block()
+        finally:
+            self.fn_depth -= 1
+            self.loop_depth = outer_loop_depth
+        return N.FnDef(name, params, body)
 
     def if_statement(self):
         condition = self.expression()
@@ -160,10 +198,34 @@ class Parser:
 
     def while_statement(self):
         condition = self.expression()
-        return N.While(condition, self.block())
+        return N.While(condition, self.loop_body())
+
+    def for_statement(self):
+        var = self.expect(T.IDENT, "Expected a loop variable name after 'for'")
+        in_token = self.expect(T.IN, f"Expected 'in' after 'for {var.value}'")
+        iterable = self.expression()
+        return N.For(var, in_token, iterable, self.loop_body())
+
+    def loop_body(self):
+        self.loop_depth += 1
+        try:
+            return self.block()
+        finally:
+            self.loop_depth -= 1
+
+    def loop_control(self):
+        keyword = self.previous()
+        if self.loop_depth == 0:
+            word = keyword.type.name.lower()
+            raise ParseError(f"Can't use '{word}' outside a loop", keyword)
+        if keyword.type == T.BREAK:
+            return N.Break(keyword)
+        return N.Continue(keyword)
 
     def return_statement(self):
         keyword = self.previous()
+        if self.fn_depth == 0:
+            raise ParseError("Can't use 'return' outside a function", keyword)
         # `return` alone (followed by `}` or a new line) returns nil.
         if self.check(T.RBRACE, T.EOF) or not self.same_line():
             return N.Return(keyword, None)
@@ -297,8 +359,22 @@ class Parser:
         if self.match(T.LBRACKET):
             items = self.arguments(T.RBRACKET, "Expected ']' to close the list")
             return N.ListLiteral(tok, items)
+        if self.match(T.LBRACE):
+            return self.map_literal(tok)
 
         raise ParseError(f"Expected an expression, but found {describe(tok)}", tok)
+
+    def map_literal(self, brace):
+        """{ key: value, ... }  -- keys are any expression. Trailing comma ok."""
+        pairs = []
+        while not self.check(T.RBRACE):
+            key = self.expression()
+            self.expect(T.COLON, "Expected ':' after map key")
+            pairs.append((key, self.expression()))
+            if not self.match(T.COMMA):
+                break
+        self.expect(T.RBRACE, "Expected '}' to close the map")
+        return N.MapLiteral(brace, pairs)
 
 
 def parse(source):
