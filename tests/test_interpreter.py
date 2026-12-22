@@ -347,3 +347,37 @@ counts
             with self.subTest(src=src), self.assertRaises(QuillRuntimeError) as ctx:
                 run(src)
             self.assertIn(msg, str(ctx.exception))
+
+
+class SplitTests(unittest.TestCase):
+    def test_whitespace_split(self):
+        self.assertEqual(ev('split("the quick  brown")'), ["the", "quick", "brown"])
+        self.assertEqual(ev('split("  padded\\tand\\nmixed  ")'), ["padded", "and", "mixed"])
+        self.assertEqual(ev('split("")'), [])
+        self.assertEqual(ev('split("   ")'), [])
+
+    def test_separator_split(self):
+        self.assertEqual(ev('split("a,b,c", ",")'), ["a", "b", "c"])
+        self.assertEqual(ev('split("a,,b", ",")'), ["a", "", "b"])       # keeps empties
+        self.assertEqual(ev('split("one::two", "::")'), ["one", "two"])  # multi-char sep
+        self.assertEqual(ev('split("none", ",")'), ["none"])
+        self.assertEqual(ev('split("", ",")'), [""])
+
+    def test_empty_separator_gives_characters(self):
+        self.assertEqual(ev('split("abc", "")'), ["a", "b", "c"])
+
+    def test_split_in_a_program(self):
+        src = 'let total = 0\nfor n in split("3 4 5") { total = total + num(n) }\ntotal'
+        self.assertEqual(ev(src), 12)
+
+    def test_errors(self):
+        cases = [
+            ("split()", "split() takes 1 or 2 arguments but got 0"),
+            ('split("a", ",", ",")', "split() takes 1 or 2 arguments but got 3"),
+            ("split(5)", "split() needs a string, got number"),
+            ('split("a b", 1)', "split() separator must be a string, got number"),
+        ]
+        for src, msg in cases:
+            with self.subTest(src=src), self.assertRaises(QuillRuntimeError) as ctx:
+                run(src)
+            self.assertIn(msg, str(ctx.exception))

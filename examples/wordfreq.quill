@@ -1,21 +1,5 @@
-# Word frequency: maps, for loops, break and continue
+# Word frequency: split, maps, for loops, and break
 let text = "the quick brown fox jumps over the lazy dog the fox"
-
-# Split on spaces (Quill has no split() built-in -- so we write one!)
-fn split(s) {
-    let words = []
-    let current = ""
-    for c in s {
-        if c == " " {
-            if current != "" { push(words, current) }
-            current = ""
-            continue
-        }
-        current = current + c
-    }
-    if current != "" { push(words, current) }
-    return words
-}
 
 let counts = {}
 for word in split(text) {

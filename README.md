@@ -33,7 +33,7 @@ Requires Python 3.9+. Nothing to install.
 ```bash
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
-python3 -m unittest discover -s tests -t .   # run the 94 tests
+python3 -m unittest discover -s tests -t .   # run the 99 tests
 ```
 
 ```
@@ -68,7 +68,7 @@ Name error at line 1, col 1: Undefined variable 'prnt'. Did you mean 'print'?
 | Maps           | `{"a": 1, 2: "b"}`, `m["a"]`, `m["new"] = 3`          |
 | Comments       | `# to end of line`                                    |
 
-**Built-ins:** `print(...)`, `str(x)`, `num(s)`, `len(x)`, `type(x)`, `input(prompt)`, `clock()`, `range(n)` / `range(a, b, step)`, lists: `push(xs, x)`, `pop(xs)`, maps: `keys(m)`, `values(m)`, `has(m, k)`, `remove(m, k)`
+**Built-ins:** `print(...)`, `str(x)`, `num(s)`, `len(x)`, `type(x)`, `input(prompt)`, `clock()`, `range(n)` / `range(a, b, step)`, strings: `split(s)` / `split(s, sep)`, lists: `push(xs, x)`, `pop(xs)`, maps: `keys(m)`, `values(m)`, `has(m, k)`, `remove(m, k)`
 
 ### Semantics, and why
 
@@ -199,15 +199,19 @@ A **tree-walking interpreter** with one method per node type: `eval_Binary`, `ex
 | [`examples/fizzbuzz.quill`](examples/fizzbuzz.quill) | `if` / `else if` chains, `%` |
 | [`examples/closures.quill`](examples/closures.quill) | Closures, functions as values, `map` |
 | [`examples/sort.quill`](examples/sort.quill) | Lists, in-place mutation, bubble sort |
-| [`examples/wordfreq.quill`](examples/wordfreq.quill) | Maps, `for` over strings, `break` / `continue` |
+| [`examples/wordfreq.quill`](examples/wordfreq.quill) | `split`, maps, counting, `break` |
 
 ## Tests
 
-94 tests cover each stage: precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+99 tests cover each stage: precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
 
 ```bash
 python3 -m unittest discover -s tests -t .
 ```
+
+## Known limitations
+
+Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: speed.**
 
 ## Roadmap
 
@@ -220,6 +224,8 @@ python3 -m unittest discover -s tests -t .
 - [x] `for x in list` loops and `break` / `continue`
 - [x] Maps / dictionaries: `{"key": value}`
 - [x] Static resolver: catches name errors before running, binds variables to scopes
+- [x] `split()` for strings
+- [ ] Speed: profile and optimize the interpreter (see [LIMITATIONS.md](LIMITATIONS.md#q-01-speed))
 - [ ] Anonymous functions: `fn(x) { x * 2 }`
 - [ ] Browser playground
 - [ ] CI with GitHub Actions

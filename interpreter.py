@@ -495,6 +495,27 @@ class Interpreter:
                     f"len() needs a string, list, or map, got {type_name(args[0])}", tok)
             return len(args[0])
 
+        @define("split", None)
+        def _split(interp, args, tok):
+            # split(s)       -> words, splitting on runs of whitespace
+            # split(s, sep)  -> pieces around each exact `sep` (keeps empties)
+            # split(s, "")   -> individual characters
+            if not 1 <= len(args) <= 2:
+                raise QuillRuntimeError(
+                    f"split() takes 1 or 2 arguments but got {len(args)}", tok)
+            s = args[0]
+            if not isinstance(s, str):
+                raise QuillRuntimeError(f"split() needs a string, got {type_name(s)}", tok)
+            if len(args) == 1:
+                return s.split()
+            sep = args[1]
+            if not isinstance(sep, str):
+                raise QuillRuntimeError(
+                    f"split() separator must be a string, got {type_name(sep)}", tok)
+            if sep == "":
+                return list(s)
+            return s.split(sep)
+
         @define("range", None)
         def _range(interp, args, tok):
             if not 1 <= len(args) <= 3:
