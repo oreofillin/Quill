@@ -1,0 +1,38 @@
+{
+  "closures": {
+    "seconds": 0.8742,
+    "output": [
+      "200000"
+    ]
+  },
+  "fib": {
+    "seconds": 1.2996,
+    "output": [
+      "75025"
+    ]
+  },
+  "for_loop": {
+    "seconds": 1.8179,
+    "output": [
+      "499999500000"
+    ]
+  },
+  "lists": {
+    "seconds": 1.0191,
+    "output": [
+      "0 995"
+    ]
+  },
+  "strings_maps": {
+    "seconds": 1.2981,
+    "output": [
+      "108"
+    ]
+  },
+  "while_loop": {
+    "seconds": 3.2872,
+    "output": [
+      "250000"
+    ]
+  }
+}

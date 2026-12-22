@@ -1,0 +1,11 @@
+# Strings + maps: split, map lookups/updates, string building
+let words = split("the quick brown fox jumps over the lazy dog and the cat")
+let counts = {}
+for round in range(20000) {
+    for w in words {
+        if has(counts, w) { counts[w] = counts[w] + 1 } else { counts[w] = 1 }
+    }
+}
+let out = ""
+for k in keys(counts) { out = out + k + ":" + str(counts[k]) + " " }
+print(len(out))

@@ -15,8 +15,8 @@ A running record of Quill's known limitations: what they are, how much they matt
 
 | ID | Limitation | Area | Impact | Status |
 |---|---|---|---|---|
-| [Q-01](#q-01-speed) | Slow: tree-walking interpreter | Performance | High | 🟡 Next |
-| [Q-02](#q-02-recursion-depth-capped-around-1200) | Recursion depth capped around 1,200 | Performance | Medium | 🔴 Open |
+| [Q-01](#q-01-speed) | Slow: tree-walking interpreter | Performance | High | 🟡 Next (2.35× faster so far) |
+| [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🔴 Open (improved from ~1,200) |
 | [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🔴 Open |
 | [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🔴 Open |
 | [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🔴 Open |
@@ -34,29 +34,57 @@ A running record of Quill's known limitations: what they are, how much they matt
 
 ### Q-01 Speed
 
-**Status:** 🟡 Next · **Impact:** High · **Opened:** 2026-12-21
+**Status:** 🟡 Next (option 1 done, option 2 next) · **Impact:** High · **Opened:** 2026-12-21
 
 Quill evaluates programs by walking the AST: every operation is several Python method calls, a `getattr` dispatch, and for control flow, a Python exception (`return`, `break` and `continue` are all exceptions).
 
-**Baseline** (2026-12-21, Python 3.9, MacBook):
-
-| Benchmark | Time |
-|---|---|
-| `fib(25)` (recursive, ~250k calls) | 1.50 s |
-| `for i in range(1000000) { s = s + i }` | 1.79 s |
+**Measuring:** `python3 benchmarks/run.py` runs six benchmarks, each aimed at a different part of the interpreter. It compares them against `benchmarks/baseline.json` (best of 3, in-process) and **fails if any benchmark's output changes**, so an optimization can't quietly break behaviour.
 
 **Options, from cheapest to biggest:**
-1. **Profile and fix hot spots in the tree-walker.** Cache the method dispatch instead of calling `getattr` with a string on every node. Avoid building a new `Environment` where none is needed. Make `return` cheaper. Likely a 1.5–3× gain for a day's work.
-2. **Compile the AST to Python closures.** Each node becomes a pre-built Python function, so dispatch happens once instead of on every evaluation. Often 3–5× faster.
+1. ✅ **Profile and fix hot spots in the tree-walker.** Done 2026-12-21: **2.35× faster.**
+2. **Compile the AST to Python closures.** Each node becomes a pre-built Python function, so dispatch happens once instead of on every evaluation. Often 3–5× faster than a plain tree-walker. ⬅ **next**
 3. **Bytecode compiler + stack VM.** The "real" answer that CPython and Lua use. The biggest rewrite and the strongest portfolio story, though in Python the gain over option 2 is modest.
 
-**Plan:** start with option 1. Add a `benchmarks/` folder so every change is measured against the baseline above.
+#### Progress log
 
-### Q-02 Recursion depth capped around 1,200
+**2026-12-21: Baseline.** Python 3.9, MacBook, saved in `benchmarks/baseline.json`.
 
-**Status:** 🔴 Open · **Impact:** Medium · **Opened:** 2026-12-21
+**2026-12-21: Option 1, hot-spot fixes: 9.60s → 4.08s total (2.35×).** Before the changes, `cProfile` showed:
+- `eval_Binary` had the most time in its own code. An if-chain ran for every operator, and every comparison **built a dict computing all four of `< <= > >=`** and then picked one.
+- `getattr("eval_" + name)` dispatch: 9 million calls in `while_loop` alone.
+- `enum.__hash__` (Python-level code on 3.9) ran on every dict lookup keyed by a token type.
+- Every variable read went through two function calls, and every `{ }` block created a new scope, even when it declared nothing.
 
-Each Quill call uses about 8 Python stack frames, and Python's recursion limit is set to 10,000, so Quill tops out at roughly **1,200 nested calls**. Past that, Quill reports a clean `Stack overflow: too much recursion` error (it doesn't crash), but deeply recursive programs that would work in other languages fail.
+Changes:
+
+| Change | Why it helps |
+|---|---|
+| `{node class → method}` dispatch tables, built once | One dict lookup instead of string building + `getattr` per node |
+| One function per binary operator, cached on the node (`Binary.impl`) | No if-chain, no throwaway dict, and no enum hashing after the first evaluation |
+| Inlined variable lookup with a `depth == 0` fast path | One call instead of two for the most common case |
+| **Scope elision:** the resolver marks blocks that declare nothing (`Block.needs_scope = False`), and neither the resolver nor the interpreter creates a scope for them | Most `if`/`while` bodies no longer allocate an `Environment`. The resolver decides and the interpreter follows, so their scope chains can't drift apart |
+| A `return` directly in a function body returns normally; only nested ones raise | Removes about half the exceptions in `fib` |
+| `Environment` uses `__slots__` and takes its initial values at construction | Cheaper scope creation for calls and `for` iterations |
+
+| Benchmark | Baseline | After option 1 | Speedup |
+|---|---|---|---|
+| closures | 0.874 s | 0.536 s | 1.63× |
+| fib (`fib(25)`) | 1.300 s | 0.529 s | 2.45× |
+| for_loop (1M iterations) | 1.818 s | 0.884 s | 2.06× |
+| lists (bubble sort, 400 items) | 1.019 s | 0.434 s | 2.35× |
+| strings_maps | 1.298 s | 0.650 s | 2.00× |
+| while_loop (500k iterations) | 3.287 s | 1.048 s | 3.14× |
+| **Total** | **9.596 s** | **4.082 s** | **2.35×** |
+
+`fib` went from 15.9M to 5.9M Python function calls. The re-profile shows no single hot spot left: the remaining cost is spread evenly, because every AST node still costs at least one Python function call. Removing that needs a different design (option 2), not more tuning.
+
+Side effect: the call path uses fewer Python stack frames, so the recursion limit roughly **doubled** (Q-02).
+
+### Q-02 Recursion depth capped around 2,450
+
+**Status:** 🔴 Open · **Impact:** Medium · **Opened:** 2026-12-21 · **Improved:** 2026-12-21 (~1,200 → ~2,450, as a side effect of Q-01 option 1)
+
+Each Quill call uses about 4 Python stack frames (down from about 8), and Python's recursion limit is set to 10,000, so Quill tops out at roughly **2,450 nested calls**. Past that, Quill reports a clean `Stack overflow: too much recursion` error (it doesn't crash), but deeply recursive programs that would work in other languages fail.
 
 **Options:** use fewer Python frames per Quill call (overlaps with Q-01). Run the interpreter in a thread with a larger stack and a higher limit. Or, with a bytecode VM (Q-01 option 3), recursion no longer uses the Python stack at all.
 

@@ -1,0 +1,13 @@
+# Closures: calling functions that read/write captured variables
+fn make_counter() {
+    let count = 0
+    fn inc() {
+        count = count + 1
+        return count
+    }
+    return inc
+}
+let c = make_counter()
+let last = 0
+for i in range(200000) { last = c() }
+print(last)

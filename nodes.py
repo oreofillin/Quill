@@ -54,6 +54,9 @@ class Binary(Expr):
     left: Expr
     op: Token
     right: Expr
+    # Cached by the interpreter on first evaluation: the Python function that
+    # implements this operator, so later evaluations skip the operator lookup.
+    impl: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -118,6 +121,9 @@ class Let(Stmt):
 @dataclass
 class Block(Stmt):
     statements: List[Stmt]
+    # Set by the resolver: False when the block declares no variables, so
+    # neither the resolver nor the interpreter creates a scope for it.
+    needs_scope: bool = field(default=True, compare=False, repr=False)
 
 
 @dataclass

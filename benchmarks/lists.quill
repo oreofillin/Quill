@@ -1,0 +1,24 @@
+# Lists: push, indexing, index assignment (bubble sort on 400 items)
+let xs = []
+let seed = 42
+for i in range(400) {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    push(xs, seed % 1000)
+}
+let n = len(xs)
+let swapped = true
+while swapped {
+    swapped = false
+    let i = 1
+    while i < n {
+        if xs[i - 1] > xs[i] {
+            let tmp = xs[i]
+            xs[i] = xs[i - 1]
+            xs[i - 1] = tmp
+            swapped = true
+        }
+        i = i + 1
+    }
+    n = n - 1
+}
+print(xs[0], xs[399])

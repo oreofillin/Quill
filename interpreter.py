@@ -71,8 +71,10 @@ class Environment:
     lives, so lookups jump straight there via `ancestor(depth)`.
     """
 
-    def __init__(self, parent=None):
-        self.values = {}
+    __slots__ = ("values", "parent")
+
+    def __init__(self, parent=None, values=None):
+        self.values = {} if values is None else values
         self.parent = parent
 
     def define(self, name, value):
@@ -93,18 +95,27 @@ class QuillFunction:
         self.closure = closure    # the Environment where the fn was *defined*
         self.name = decl.name.value
         self.arity = len(decl.params)
+        self.param_names = [p.value for p in decl.params]
+        self.body = decl.body.statements
 
     def call(self, interp, args, paren):
         # Parameters live in a fresh scope whose parent is the closure --
         # NOT the caller's scope. That's what makes scoping lexical.
-        env = Environment(self.closure)
-        for param, arg in zip(self.decl.params, args):
-            env.define(param.value, arg)
+        previous = interp.env
+        interp.env = Environment(self.closure, dict(zip(self.param_names, args)))
+        execs = interp._exec
         try:
-            interp.execute_block(self.decl.body.statements, env)
-        except ReturnSignal as ret:
+            for stmt in self.body:
+                # Fast path: a `return` directly in the function body (the
+                # common case) returns normally instead of raising.
+                if type(stmt) is N.Return:
+                    return None if stmt.value is None else interp.evaluate(stmt.value)
+                execs[type(stmt)](stmt)
+        except ReturnSignal as ret:   # a `return` nested inside if/while/for
             return ret.value
-        return None               # falling off the end returns nil
+        finally:
+            interp.env = previous
+        return None                   # falling off the end returns nil
 
     def __repr__(self):
         return f"<fn {self.name}>"
@@ -185,6 +196,119 @@ def stringify(v, nested=False):
     return str(v)
 
 
+# --------------------------------------------------------- binary operators
+#
+# One small function per operator. The interpreter looks up the right one
+# once per Binary node and caches it on the node (Binary.impl), so evaluating
+# `a + b` a million times does the operator lookup only once.
+#
+# Each function checks the common case first with `type(x) in _NUM`, which is
+# much cheaper than calling a helper. Note `bool` is not in _NUM: Python treats
+# True as the int 1, but Quill doesn't let you do arithmetic on booleans.
+
+_NUM = (int, float)
+_FAST_EQ = (int, float, str, type(None))
+
+
+def _arith_error(symbol, left, right, op):
+    return QuillRuntimeError(
+        f"Operator '{symbol}' needs two numbers, got "
+        f"{type_name(left)} and {type_name(right)}", op)
+
+
+def _compare_error(left, right, op):
+    return QuillRuntimeError(
+        f"Can't compare {type_name(left)} and {type_name(right)}", op)
+
+
+def _add(l, r, op):
+    tl, tr = type(l), type(r)
+    if tl in _NUM and tr in _NUM:
+        return l + r
+    if tl is tr and (tl is str or tl is list):
+        return l + r
+    hint = ". Use str() to convert" if str in (tl, tr) else ""
+    raise QuillRuntimeError(f"Can't add {type_name(l)} and {type_name(r)}{hint}", op)
+
+
+def _sub(l, r, op):
+    if type(l) in _NUM and type(r) in _NUM:
+        return l - r
+    raise _arith_error("-", l, r, op)
+
+
+def _mul(l, r, op):
+    if type(l) in _NUM and type(r) in _NUM:
+        return l * r
+    raise _arith_error("*", l, r, op)
+
+
+def _div(l, r, op):
+    if not (type(l) in _NUM and type(r) in _NUM):
+        raise _arith_error("/", l, r, op)
+    if r == 0:
+        raise QuillRuntimeError("Division by zero", op)
+    # Keep whole-number results as ints: 6 / 2 is 3, 7 / 2 is 3.5
+    if type(l) is int and type(r) is int and l % r == 0:
+        return l // r
+    return l / r
+
+
+def _mod(l, r, op):
+    if not (type(l) in _NUM and type(r) in _NUM):
+        raise _arith_error("%", l, r, op)
+    if r == 0:
+        raise QuillRuntimeError("Division by zero", op)
+    return l % r
+
+
+def _comparable(l, r):
+    tl, tr = type(l), type(r)
+    return (tl in _NUM and tr in _NUM) or (tl is str and tr is str)
+
+
+def _lt(l, r, op):
+    if _comparable(l, r):
+        return l < r
+    raise _compare_error(l, r, op)
+
+
+def _le(l, r, op):
+    if _comparable(l, r):
+        return l <= r
+    raise _compare_error(l, r, op)
+
+
+def _gt(l, r, op):
+    if _comparable(l, r):
+        return l > r
+    raise _compare_error(l, r, op)
+
+
+def _ge(l, r, op):
+    if _comparable(l, r):
+        return l >= r
+    raise _compare_error(l, r, op)
+
+
+def _eq(l, r, op):
+    tl = type(l)
+    if tl is type(r) and tl in _FAST_EQ:   # fast path: same simple type
+        return l == r
+    return quill_equal(l, r)
+
+
+def _ne(l, r, op):
+    return not _eq(l, r, op)
+
+
+BINARY_OPS = {
+    T.PLUS: _add, T.MINUS: _sub, T.STAR: _mul, T.SLASH: _div, T.PERCENT: _mod,
+    T.LESS: _lt, T.LESS_EQUAL: _le, T.GREATER: _gt, T.GREATER_EQUAL: _ge,
+    T.EQUAL_EQUAL: _eq, T.BANG_EQUAL: _ne,
+}
+
+
 # ------------------------------------------------------------- interpreter
 
 class Interpreter:
@@ -194,6 +318,12 @@ class Interpreter:
         self.repl = repl          # REPL allows forward refs to future globals
         self.globals = Environment()
         self.env = self.globals
+        # Dispatch tables, built once: node class -> handler method. Much
+        # cheaper than building "eval_" + name and calling getattr per node.
+        self._exec = {cls: getattr(self, "exec_" + cls.__name__)
+                      for cls in N.Stmt.__subclasses__()}
+        self._eval = {cls: getattr(self, "eval_" + cls.__name__)
+                      for cls in N.Expr.__subclasses__()}
         self._install_builtins()
 
     # -- entry points --------------------------------------------------
@@ -215,14 +345,15 @@ class Interpreter:
     # -- statements ----------------------------------------------------
 
     def execute(self, stmt):
-        return getattr(self, "exec_" + type(stmt).__name__)(stmt)
+        return self._exec[type(stmt)](stmt)
 
     def execute_block(self, statements, env):
         previous = self.env
         self.env = env
+        execs = self._exec
         try:
             for stmt in statements:
-                self.execute(stmt)
+                execs[type(stmt)](stmt)
         finally:
             self.env = previous   # restore even if a return/error escapes
 
@@ -233,18 +364,31 @@ class Interpreter:
         self.env.define(stmt.name.value, self.evaluate(stmt.value))
 
     def exec_Block(self, stmt):
-        self.execute_block(stmt.statements, Environment(self.env))
+        if stmt.needs_scope:
+            self.execute_block(stmt.statements, Environment(self.env))
+        else:
+            # Scope elision (decided by the resolver): no declarations, so
+            # run directly in the current scope.
+            execs = self._exec
+            for s in stmt.statements:
+                execs[type(s)](s)
 
     def exec_If(self, stmt):
-        if is_truthy(self.evaluate(stmt.condition)):
-            self.execute(stmt.then_branch)
+        cond = self._eval[type(stmt.condition)](stmt.condition)
+        if cond is not None and cond is not False:          # inlined is_truthy
+            self.exec_Block(stmt.then_branch)
         elif stmt.else_branch is not None:
             self.execute(stmt.else_branch)
 
     def exec_While(self, stmt):
-        while is_truthy(self.evaluate(stmt.condition)):
+        condition, body = stmt.condition, stmt.body
+        cond_fn = self._eval[type(condition)]
+        while True:
+            cond = cond_fn(condition)
+            if cond is None or cond is False:
+                break
             try:
-                self.execute(stmt.body)
+                self.exec_Block(body)
             except BreakSignal:
                 break
             except ContinueSignal:
@@ -260,17 +404,22 @@ class Interpreter:
             raise QuillRuntimeError(
                 f"Can't loop over a {type_name(iterable)}", stmt.in_token)
 
-        for item in items:
-            # A fresh scope per iteration, so closures created in the loop
-            # each capture their own copy of the loop variable.
-            env = Environment(self.env)
-            env.define(stmt.var.value, item)
-            try:
-                self.execute_block(stmt.body.statements, env)
-            except BreakSignal:
-                break
-            except ContinueSignal:
-                continue
+        name, body, execs = stmt.var.value, stmt.body.statements, self._exec
+        outer = self.env
+        try:
+            for item in items:
+                # A fresh scope per iteration, so closures created in the loop
+                # each capture their own copy of the loop variable.
+                self.env = Environment(outer, {name: item})
+                try:
+                    for s in body:
+                        execs[type(s)](s)
+                except BreakSignal:
+                    break
+                except ContinueSignal:
+                    continue
+        finally:
+            self.env = outer
 
     def exec_Break(self, stmt):
         raise BreakSignal()
@@ -289,28 +438,39 @@ class Interpreter:
     # -- expressions ---------------------------------------------------
 
     def evaluate(self, expr):
-        return getattr(self, "eval_" + type(expr).__name__)(expr)
+        return self._eval[type(expr)](expr)
 
     def eval_Literal(self, expr):
         return expr.value
 
-    def _scope_for(self, expr):
-        """The Environment the resolver says this variable lives in."""
-        name = expr.name.value
-        env = self.globals if expr.depth is None else self.env.ancestor(expr.depth)
-        if name not in env.values:
-            # Only reachable for names declared later than a function that
-            # uses them, when the function is called too early.
-            what = "Undefined variable" if expr.depth is None else "Variable used before it was defined:"
-            raise QuillRuntimeError(f"{what} '{name}'", expr.name)
-        return env
+    def _values_for(self, expr):
+        """The variable dict of the scope the resolver says `expr` lives in."""
+        depth = expr.depth
+        if depth is None:
+            return self.globals.values
+        if depth == 0:                      # the most common case: current scope
+            return self.env.values
+        return self.env.ancestor(depth).values
+
+    def _not_yet_defined(self, expr):
+        # Only reachable for names declared later than a function that uses
+        # them, when the function is called too early.
+        what = "Undefined variable" if expr.depth is None else "Variable used before it was defined:"
+        return QuillRuntimeError(f"{what} '{expr.name.value}'", expr.name)
 
     def eval_Variable(self, expr):
-        return self._scope_for(expr).values[expr.name.value]
+        try:
+            return self._values_for(expr)[expr.name.value]
+        except KeyError:
+            raise self._not_yet_defined(expr) from None
 
     def eval_Assign(self, expr):
-        value = self.evaluate(expr.value)
-        self._scope_for(expr).values[expr.name.value] = value
+        value = self._eval[type(expr.value)](expr.value)
+        values = self._values_for(expr)
+        name = expr.name.value
+        if name not in values:
+            raise self._not_yet_defined(expr)
+        values[name] = value
         return value
 
     def eval_Unary(self, expr):
@@ -331,61 +491,17 @@ class Interpreter:
         return self.evaluate(expr.right) if is_truthy(left) else left
 
     def eval_Binary(self, expr):
-        left = self.evaluate(expr.left)
-        right = self.evaluate(expr.right)
-        op = expr.op
-
-        if op.type == T.EQUAL_EQUAL:
-            return quill_equal(left, right)
-        if op.type == T.BANG_EQUAL:
-            return not quill_equal(left, right)
-
-        if op.type == T.PLUS:
-            if is_number(left) and is_number(right):
-                return left + right
-            if isinstance(left, str) and isinstance(right, str):
-                return left + right
-            if isinstance(left, list) and isinstance(right, list):
-                return left + right
-            hint = ". Use str() to convert" if str in (type(left), type(right)) else ""
-            raise QuillRuntimeError(
-                f"Can't add {type_name(left)} and {type_name(right)}{hint}", op)
-
-        if op.type in (T.LESS, T.LESS_EQUAL, T.GREATER, T.GREATER_EQUAL):
-            comparable = (is_number(left) and is_number(right)) or (
-                isinstance(left, str) and isinstance(right, str))
-            if not comparable:
-                raise QuillRuntimeError(
-                    f"Can't compare {type_name(left)} and {type_name(right)}", op)
-            return {
-                T.LESS: left < right,
-                T.LESS_EQUAL: left <= right,
-                T.GREATER: left > right,
-                T.GREATER_EQUAL: left >= right,
-            }[op.type]
-
-        # Remaining operators: - * / %  (numbers only)
-        if not (is_number(left) and is_number(right)):
-            symbol = {T.MINUS: "-", T.STAR: "*", T.SLASH: "/", T.PERCENT: "%"}[op.type]
-            raise QuillRuntimeError(
-                f"Operator '{symbol}' needs two numbers, got "
-                f"{type_name(left)} and {type_name(right)}", op)
-        if op.type == T.MINUS:
-            return left - right
-        if op.type == T.STAR:
-            return left * right
-        if right == 0:
-            raise QuillRuntimeError("Division by zero", op)
-        if op.type == T.SLASH:
-            # Keep whole-number results as ints: 6 / 2 is 3, 7 / 2 is 3.5
-            if type(left) is int and type(right) is int and left % right == 0:
-                return left // right
-            return left / right
-        return left % right   # PERCENT
+        impl = expr.impl
+        if impl is None:          # first time this node runs: cache its operator
+            impl = expr.impl = BINARY_OPS[expr.op.type]
+        ev = self._eval
+        left, right = expr.left, expr.right
+        return impl(ev[type(left)](left), ev[type(right)](right), expr.op)
 
     def eval_Call(self, expr):
-        callee = self.evaluate(expr.callee)
-        args = [self.evaluate(a) for a in expr.args]
+        ev = self._eval
+        callee = ev[type(expr.callee)](expr.callee)
+        args = [ev[type(a)](a) for a in expr.args]
 
         if not isinstance(callee, (QuillFunction, Builtin)):
             raise QuillRuntimeError(

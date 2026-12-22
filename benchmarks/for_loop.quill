@@ -1,0 +1,6 @@
+# Tight for loop: variable reads, arithmetic, assignment
+let total = 0
+for i in range(1000000) {
+    total = total + i
+}
+print(total)

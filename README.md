@@ -34,6 +34,7 @@ Requires Python 3.9+. Nothing to install.
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
 python3 -m unittest discover -s tests -t .   # run the 99 tests
+python3 benchmarks/run.py                    # benchmarks vs. baseline
 ```
 
 ```
@@ -113,7 +114,7 @@ Runaway recursion is caught and reported as `Stack overflow: too much recursion`
 | [`parser.py`](parser.py) | Tokens → AST (recursive descent) | ~410 |
 | [`nodes.py`](nodes.py) | AST node definitions + tree printer | ~250 |
 | [`resolver.py`](resolver.py) | Static name checks; binds each variable to its scope | ~260 |
-| [`interpreter.py`](interpreter.py) | Walks the AST and runs it | ~560 |
+| [`interpreter.py`](interpreter.py) | Walks the AST and runs it | ~700 |
 | [`quill.py`](quill.py) | CLI: run files, REPL | ~100 |
 | [`errors.py`](errors.py) | Shared error type with source-line display | ~30 |
 
@@ -189,6 +190,7 @@ A **tree-walking interpreter** with one method per node type: `eval_Binary`, `ex
 
 - **Scopes** are a chain of `Environment` objects, each holding a dict and a link to its parent. Thanks to the resolver, a variable access is `env.ancestor(depth)`, a fixed number of hops with no searching.
 - **Closures** come from a function capturing the environment it was defined in. Calls create a new scope whose parent is that captured environment, not the caller's.
+- **Performance:** dispatch goes through per-class tables built once, each binary operator's implementation is cached on its AST node, and blocks that declare no variables skip creating a scope (the resolver makes that decision, so the two passes can't disagree). Together, **2.35× faster** than the first version; the measurements are in [LIMITATIONS.md](LIMITATIONS.md#q-01-speed).
 - **`return`, `break` and `continue`** are implemented as exceptions, so they unwind through any number of nested blocks in one step. The parser has already rejected `break` outside a loop, including a `break` inside a function inside a loop.
 
 ## Examples
@@ -225,7 +227,8 @@ Quill's known limitations, including speed, recursion depth and the size of the 
 - [x] Maps / dictionaries: `{"key": value}`
 - [x] Static resolver: catches name errors before running, binds variables to scopes
 - [x] `split()` for strings
-- [ ] Speed: profile and optimize the interpreter (see [LIMITATIONS.md](LIMITATIONS.md#q-01-speed))
+- [x] Speed, round 1: profiled and optimized the tree-walker, **2.35× faster** (see [LIMITATIONS.md](LIMITATIONS.md#q-01-speed))
+- [ ] Speed, round 2: compile the AST to Python closures
 - [ ] Anonymous functions: `fn(x) { x * 2 }`
 - [ ] Browser playground
 - [ ] CI with GitHub Actions

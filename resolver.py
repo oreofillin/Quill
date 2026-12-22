@@ -16,7 +16,7 @@ It does two jobs:
    *lexical*: the same line of code always refers to the same variable.
 
 The scopes here must mirror the interpreter's Environments exactly:
-    Block            -> new scope
+    Block            -> new scope (only if it declares something; see visit_Block)
     function call    -> new scope holding params (body statements share it)
     for loop         -> new scope per iteration holding the loop variable
 """
@@ -139,7 +139,15 @@ class Resolver:
             self.fn_level -= 1
 
     def visit_Block(self, stmt):
-        self.in_new_scope(stmt.statements)
+        # Scope elision: a block that declares nothing (most if/while bodies)
+        # doesn't need its own scope. Record the decision on the node so the
+        # interpreter skips creating an Environment too -- the two MUST agree,
+        # or every resolved depth would be off by one.
+        stmt.needs_scope = bool(declared_names(stmt.statements))
+        if stmt.needs_scope:
+            self.in_new_scope(stmt.statements)
+        else:
+            self.resolve_all(stmt.statements)
 
     def visit_If(self, stmt):
         self.resolve(stmt.condition)
