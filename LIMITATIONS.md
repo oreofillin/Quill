@@ -2,7 +2,7 @@
 
 A running record of Quill's known limitations: what they are, how much they matter, and what's been done about them. Entries are never deleted. When one is fixed it moves to **Resolved** with the date and what changed.
 
-**Next up:** [Q-02 Recursion depth](#q-02-recursion-depth-capped-around-2450) (proposed 2026-12-21, after Q-01 speed work reached 6.1×)
+**Next up:** [Q-04 No anonymous functions](#q-04-no-anonymous-functions) (proposed 2026-12-22, after Q-02 was resolved)
 
 | Status | Meaning |
 |---|---|
@@ -16,9 +16,9 @@ A running record of Quill's known limitations: what they are, how much they matt
 | ID | Limitation | Area | Impact | Status |
 |---|---|---|---|---|
 | [Q-01](#q-01-speed) | Slower than production languages | Performance | Medium (was High) | 🔴 Open (**6.1× faster** than baseline) |
-| [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🟡 Next (improved from ~1,200) |
+| [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🟢 Resolved 2026-12-22 (now ~50,000) |
 | [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🔴 Open |
-| [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🔴 Open |
+| [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🟡 Next |
 | [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🔴 Open |
 | [Q-06](#q-06-no-way-to-handle-runtime-errors) | No way to handle runtime errors | Language | Medium | 🔴 Open |
 | [Q-07](#q-07-no-modules-or-imports) | No modules or imports | Language | Low | 🔴 Open |
@@ -113,14 +113,6 @@ Side effect: the call path uses fewer Python stack frames, so the recursion limi
 
 **Cost:** the test suite now takes about 6s instead of 0.1s, because the differential test runs every benchmark on both engines. **Recursion depth is unchanged** at about 2,450 (Q-02): closures use about as many Python frames per Quill call as the tuned tree-walker.
 
-### Q-02 Recursion depth capped around 2,450
-
-**Status:** 🟡 Next · **Impact:** Medium · **Opened:** 2026-12-21 · **Improved:** 2026-12-21 (~1,200 → ~2,450, as a side effect of Q-01 option 1; unchanged by the closure compiler)
-
-Each Quill call uses about 4 Python stack frames (down from about 8), and Python's recursion limit is set to 10,000, so Quill tops out at roughly **2,450 nested calls**. Past that, Quill reports a clean `Stack overflow: too much recursion` error (it doesn't crash), but deeply recursive programs that would work in other languages fail.
-
-**Options:** use fewer Python frames per Quill call (overlaps with Q-01). Run the interpreter in a thread with a larger stack and a higher limit. Or, with a bytecode VM (Q-01 option 3), recursion no longer uses the Python stack at all.
-
 ### Q-03 Only the first syntax error is reported
 
 **Status:** 🔴 Open · **Impact:** Medium · **Opened:** 2026-12-21
@@ -179,6 +171,35 @@ Python 3.9 includes a (deprecated) standard-library module named `parser`. Ours 
 ---
 
 ## Resolved
+
+### Q-02 Recursion depth capped around 2,450
+
+**Status:** 🟢 Resolved 2026-12-22 · **Impact:** Medium · **Opened:** 2026-12-21 · **Improved:** 2026-12-21 (~1,200 → ~2,450, as a side effect of Q-01 option 1)
+
+Each Quill call used about 4 Python stack frames, and Python's recursion limit was set to 10,000, so Quill topped out at roughly **2,450 nested calls**. Past that, Quill reported a clean `Stack overflow` error, but deeply recursive programs that work in other languages failed.
+
+**Why the limit couldn't just be raised:** there are two stacks. Python's recursion limit is a counter. Hitting it raises a catchable `RecursionError`. The real limit is the thread's **C stack**: every Python call (on CPython 3.9/3.10) also uses C stack, and running out of it is a hard crash (bus error, exit 138) with no message. The main thread's C stack is fixed at 8 MB on macOS. Measured: one Quill call costs about **2.7 KB** of C stack on the compiled engine and 2.3 KB on the tree-walker, so 64 MB crashes at around 22,000–27,000 calls.
+
+**Resolution:** `deepstack.py` adds `run_deep(fn)`, which runs Quill on a thread with a **1 GB stack** (falling back to 256 MB, then 64 MB, if the OS refuses), plus a matching recursion limit:
+- **Limit = min(200,000 frames, stack ÷ 2.5 KB).** 2.5 KB per frame is about 3× the measured cost, so Python always raises `RecursionError` well before the C stack runs out. Overflow stays a clean Quill error, never a crash.
+- **Capped at 200,000 frames, not the ~420,000 that 1 GB allows.** Runaway recursion fills the whole allowance before failing, and frames cost heap memory too. 420k frames peaked at ~650 MB just to report a bug, and 200k peaks at ~300 MB.
+- **The 1 GB is virtual.** The OS only commits pages the stack actually touches, so normal programs use no extra memory.
+- **The limit is process-wide**, so it's raised only while the deep thread runs and restored afterwards. That keeps the main thread (8 MB stack) on Python's safe default.
+- **Both engines** go through it (`Interpreter.run` wraps `_run`), and so does the CLI's whole parse → resolve → run pipeline.
+- **Ctrl-C** is only delivered to Python's main thread. When it arrives, `run_deep` raises `KeyboardInterrupt` inside the worker (`PyThreadState_SetAsyncExc`), which unwinds it cleanly. Checked in file mode (exit 130) and in the REPL (the loop stops, and the session and its variables survive).
+
+**Results:** about **50,000 nested calls** on both engines (49,000 OK, 51,000 → `Stack overflow`), **20× the old limit**. Benchmarks unchanged (1.54s total; thread startup is microseconds).
+
+**Also fixed:** deeply nested *source* (2,000 nested parentheses, 1,500 nested lists) used to crash the parser with a raw Python traceback. It now parses on the deep thread. If nesting is still too deep (for example in the REPL's "is this input finished?" check, which runs on the main thread), the parser reports `Syntax error: Too much nesting` instead of a traceback.
+
+**Bug found while testing:** `run_deep` first read the old recursion limit *after* starting the worker. The worker raises the limit as its first step, so the read could race and "restore" the raised limit, leaving the main thread unprotected. The parser's too-much-nesting test caught it. Fixed by reading the limit before starting the thread.
+
+**Caveats:**
+- Ctrl-C while a Quill program is waiting in `input()` only takes effect once input returns (an async exception can't interrupt a blocking C call).
+- The frame costs were measured on Python 3.9. Python 3.11+ uses less C stack per call, so the budget is conservative there.
+- 50,000 is still finite. Unlimited recursion would need a VM with its own heap-allocated call stack (Q-01 option 3).
+
+**Tests:** `tests/test_deepstack.py` covers return values, exception propagation, limit restoration, nested calls and deeply nested source. Recursion tests now go to 20,000 deep, including mutual recursion, on both engines.
 
 ### Q-11 No string split
 

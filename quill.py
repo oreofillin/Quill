@@ -12,6 +12,7 @@ default closure compiler (useful for comparing the two engines).
 import sys
 
 from compiler import CompiledInterpreter
+from deepstack import run_deep
 from errors import QuillError
 from interpreter import Interpreter, QuillRuntimeError, stringify
 from lexer import TokenType, tokenize
@@ -22,8 +23,11 @@ EX_USAGE, EX_DATAERR, EX_SOFTWARE, EX_NOINPUT = 64, 65, 70, 66
 
 
 def run_source(source, interpreter):
-    statements = Parser(tokenize(source)).parse()
-    return interpreter.run(statements)
+    def pipeline():
+        statements = Parser(tokenize(source)).parse()
+        return interpreter.run(statements)
+    # Parse on the big-stack thread too, so deeply nested code parses fine.
+    return run_deep(pipeline)
 
 
 def run_file(path, engine):

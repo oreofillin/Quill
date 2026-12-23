@@ -115,8 +115,14 @@ class Parser:
 
     def parse(self):
         statements = []
-        while not self.at_end():
-            statements.append(self.statement())
+        try:
+            while not self.at_end():
+                statements.append(self.statement())
+        except RecursionError:
+            # Each nesting level ( [ { is several recursive calls; absurdly
+            # deep nesting would otherwise crash with a Python traceback.
+            raise ParseError("Too much nesting: expression or block is nested too deeply",
+                             self.peek()) from None
         return statements
 
     def statement(self):

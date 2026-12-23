@@ -134,8 +134,16 @@ print(a(), b())
         self.assertEqual(ev(src), 7)
 
     def test_deep_recursion(self):
-        src = "fn depth(n) { if n == 0 { return 0 }\n return 1 + depth(n - 1) }\ndepth(500)"
-        self.assertEqual(ev(src), 500)
+        # Was capped at ~2,450 calls before Q-02 (programs run on a big-stack thread now).
+        src = "fn depth(n) { if n == 0 { return 0 }\n return 1 + depth(n - 1) }\ndepth(20000)"
+        self.assertEqual(ev(src), 20000)
+
+    def test_deep_mutual_recursion(self):
+        src = """
+fn is_even(n) { if n == 0 { return true }  return is_odd(n - 1) }
+fn is_odd(n) { if n == 0 { return false } return is_even(n - 1) }
+is_even(15001)"""
+        self.assertIs(ev(src), False)
 
 
 class ListTests(unittest.TestCase):

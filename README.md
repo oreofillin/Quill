@@ -36,7 +36,7 @@ Requires Python 3.9+. Nothing to install.
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
 python3 quill.py --tree examples/fib.quill    # same, on the reference tree-walker
-python3 -m unittest discover -s tests -t .   # run the 102 tests
+python3 -m unittest discover -s tests -t .   # run the 111 tests
 python3 benchmarks/run.py                    # benchmarks vs. baseline
 ```
 
@@ -107,7 +107,7 @@ Syntax error at line 3, col 1: Expected ')' after arguments, but found '}'
     | ^
 ```
 
-Runaway recursion is caught and reported as `Stack overflow: too much recursion`, not a Python crash.
+Recursion goes about 50,000 calls deep: programs run on a thread with a 1 GB stack ([deepstack.py](deepstack.py)), with Python's recursion limit sized to trip well before that stack runs out. Runaway recursion is reported as `Stack overflow: too much recursion`, never a Python crash.
 
 ## How it works
 
@@ -118,6 +118,7 @@ Runaway recursion is caught and reported as `Stack overflow: too much recursion`
 | [`nodes.py`](nodes.py) | AST node definitions + tree printer | ~250 |
 | [`resolver.py`](resolver.py) | Static name checks; binds each variable to its scope | ~260 |
 | [`compiler.py`](compiler.py) | Compiles the AST to Python closures (default engine) | ~600 |
+| [`deepstack.py`](deepstack.py) | Runs programs on a big-stack thread so deep recursion works | ~120 |
 | [`interpreter.py`](interpreter.py) | Values, scopes, built-ins; reference tree-walking engine | ~700 |
 | [`quill.py`](quill.py) | CLI: run files, REPL, `--tree` engine flag | ~110 |
 | [`errors.py`](errors.py) | Shared error type with source-line display | ~30 |
@@ -240,7 +241,7 @@ Each step was profile-driven (`cProfile`), and the benchmark runner fails if any
 
 ## Tests
 
-102 tests cover each stage: precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+111 tests cover each stage: deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
 
 The suite runs against **either engine**, and both must pass:
 
@@ -253,7 +254,7 @@ On top of that, a **differential test** ([`tests/test_engines.py`](tests/test_en
 
 ## Known limitations
 
-Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: recursion depth.**
+Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: anonymous functions.**
 
 ## Roadmap
 
@@ -269,7 +270,7 @@ Quill's known limitations, including speed, recursion depth and the size of the 
 - [x] `split()` for strings
 - [x] Speed, round 1: profiled and optimized the tree-walker, **2.35× faster**
 - [x] Speed, round 2: closure compiler, **6.1× faster** overall, verified against the tree-walker by differential testing
-- [ ] Deeper recursion (currently about 2,450 nested calls)
+- [x] Deep recursion: about 50,000 nested calls (was about 2,450)
 - [ ] Anonymous functions: `fn(x) { x * 2 }`
 - [ ] Browser playground
 - [ ] CI with GitHub Actions

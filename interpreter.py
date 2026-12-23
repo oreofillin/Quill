@@ -23,18 +23,13 @@ Before running, every program goes through the resolver (resolver.py), which
 checks names statically and tells each variable which scope it lives in.
 """
 
-import sys
 import time
 
+from deepstack import run_deep
 from errors import QuillError
 from lexer import TokenType as T
 import nodes as N
 from resolver import resolve
-
-
-# Each Quill call uses several Python stack frames, so raise Python's limit.
-# Runaway recursion is still caught and reported as a Quill error.
-sys.setrecursionlimit(10_000)
 
 
 class QuillRuntimeError(QuillError):
@@ -330,7 +325,13 @@ class Interpreter:
 
     def run(self, statements):
         """Run a program. Returns the value of the last statement if it was
-        an expression (the REPL uses this to echo results)."""
+        an expression (the REPL uses this to echo results).
+
+        Runs on a big-stack thread (see deepstack.py) so deep recursion works
+        on both engines; subclasses override _run, not this."""
+        return run_deep(self._run, statements)
+
+    def _run(self, statements):
         # Static checks first: nothing runs if a name is wrong anywhere.
         resolve(statements, self.globals.values.keys(), lenient_globals=self.repl)
         result = None

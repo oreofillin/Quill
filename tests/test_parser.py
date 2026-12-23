@@ -172,6 +172,8 @@ class ErrorTests(unittest.TestCase):
             ("for x xs { }", "Expected 'in' after 'for x'"),
             ('let m = {"a" 1}', "Expected ':' after map key"),
             ('let m = {"a": 1', "Expected '}' to close the map"),
+            # On the main thread's small default limit; a clean error, not a traceback.
+            ("(" * 1000 + "1" + ")" * 1000, "Too much nesting"),
         ]
         for src, msg in cases:
             with self.subTest(src=src), self.assertRaises(ParseError) as ctx:

@@ -567,10 +567,10 @@ _CONST_RIGHT = {
 
 class CompiledInterpreter(Interpreter):
     """Same interface as the tree-walking Interpreter (globals, builtins,
-    output/input hooks, REPL mode); only `run` differs: resolve, compile the
-    whole program to closures, then call them."""
+    output/input hooks, REPL mode, big-stack thread); only `_run` differs:
+    resolve, compile the whole program to closures, then call them."""
 
-    def run(self, statements):
+    def _run(self, statements):
         resolve(statements, self.globals.values.keys(), lenient_globals=self.repl)
 
         compiler = Compiler(self)
