@@ -5,10 +5,12 @@ Quill is a small, dynamically typed programming language with an interpreter wri
 The project shows the full path code takes from text to execution:
 
 ```
-source text → Lexer → tokens → Parser → AST → Resolver → Interpreter → result
-                                              (static checks,
-                                               scope binding)
+source text → Lexer → tokens → Parser → AST → Resolver → Compiler → closures → result
+                                              (static checks,  (AST → Python
+                                               scope binding)   closures, once)
 ```
+
+Quill has two execution engines that pass the same test suite: a **closure compiler** (the default, 6× faster) and a simple **tree-walking interpreter** kept as a trusted reference.
 
 ```quill
 fn make_counter() {
@@ -33,7 +35,8 @@ Requires Python 3.9+. Nothing to install.
 ```bash
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
-python3 -m unittest discover -s tests -t .   # run the 99 tests
+python3 quill.py --tree examples/fib.quill    # same, on the reference tree-walker
+python3 -m unittest discover -s tests -t .   # run the 102 tests
 python3 benchmarks/run.py                    # benchmarks vs. baseline
 ```
 
@@ -114,8 +117,9 @@ Runaway recursion is caught and reported as `Stack overflow: too much recursion`
 | [`parser.py`](parser.py) | Tokens → AST (recursive descent) | ~410 |
 | [`nodes.py`](nodes.py) | AST node definitions + tree printer | ~250 |
 | [`resolver.py`](resolver.py) | Static name checks; binds each variable to its scope | ~260 |
-| [`interpreter.py`](interpreter.py) | Walks the AST and runs it | ~700 |
-| [`quill.py`](quill.py) | CLI: run files, REPL | ~100 |
+| [`compiler.py`](compiler.py) | Compiles the AST to Python closures (default engine) | ~600 |
+| [`interpreter.py`](interpreter.py) | Values, scopes, built-ins; reference tree-walking engine | ~700 |
+| [`quill.py`](quill.py) | CLI: run files, REPL, `--tree` engine flag | ~110 |
 | [`errors.py`](errors.py) | Shared error type with source-line display | ~30 |
 
 ### 1. Lexer
@@ -184,14 +188,45 @@ let a = "global"
 
 With resolved depths, `a` inside `show` always means the block's `a`, and the early call reports `Variable used before it was defined: 'a'` instead of silently reading a different variable. This matches the behavior of `let` in JavaScript (the "temporal dead zone").
 
-### 4. Interpreter
+### 4. Execution: two engines
 
-A **tree-walking interpreter** with one method per node type: `eval_Binary`, `exec_While`, and so on. Quill values map directly onto Python values (`int`, `str`, `list`, `None`, ...), with a `QuillFunction` class for user functions.
+Quill values map directly onto Python values (`int`, `str`, `list`, `dict`, `None`, ...), with a function class for user functions.
 
-- **Scopes** are a chain of `Environment` objects, each holding a dict and a link to its parent. Thanks to the resolver, a variable access is `env.ancestor(depth)`, a fixed number of hops with no searching.
+- **Scopes** are a chain of `Environment` objects, each holding a dict and a link to its parent. Thanks to the resolver, a variable access is a fixed number of hops with no searching.
 - **Closures** come from a function capturing the environment it was defined in. Calls create a new scope whose parent is that captured environment, not the caller's.
-- **Performance:** dispatch goes through per-class tables built once, each binary operator's implementation is cached on its AST node, and blocks that declare no variables skip creating a scope (the resolver makes that decision, so the two passes can't disagree). Together, **2.35× faster** than the first version; the measurements are in [LIMITATIONS.md](LIMITATIONS.md#q-01-speed).
-- **`return`, `break` and `continue`** are implemented as exceptions, so they unwind through any number of nested blocks in one step. The parser has already rejected `break` outside a loop, including a `break` inside a function inside a loop.
+
+#### Closure compiler ([`compiler.py`](compiler.py), default)
+
+A tree-walker re-examines every node each time it runs ("what kind of node? which operator?") and gets the same answers every time. The compiler asks **once**: a single pass turns every AST node into a Python closure that already knows its answers.
+
+```python
+def compile_add(node):
+    left, right = compile(node.left), compile(node.right)   # done once
+    def add(env):                                           # runs a million times
+        a, b = left(env), right(env)
+        if type(a) in _NUM and type(b) in _NUM:
+            return a + b
+        return slow_add(a, b)          # strings, lists, error messages
+    return add
+```
+
+- **The current scope is passed as an argument** to every closure, so there's no global "current scope" to save and restore.
+- **Control flow uses return values, not exceptions:** statements return `None`, `BREAK`, `CONTINUE` or a `Return(value)` object, and loops check them with a single `is` comparison.
+- **Specialized fast paths** for the hottest operations, including `x OP <number literal>` variants like `i + 1` and `n < 2` that only type-check one side.
+
+#### Tree-walking interpreter ([`interpreter.py`](interpreter.py), `--tree`)
+
+The original engine: one method per node type (`eval_Binary`, `exec_While`, ...), tuned with per-class dispatch tables, per-node operator caching and **scope elision**. Blocks that declare no variables skip creating a scope; the resolver makes that decision, so the two passes can't disagree. It's kept as a simple reference to check the compiler against.
+
+#### Performance
+
+| Engine | Benchmark total | vs. original |
+|---|---|---|
+| Original tree-walker | 9.60 s | 1.0× |
+| Tuned tree-walker | 4.08 s | 2.35× |
+| **Closure compiler** | **1.57 s** | **6.12×** |
+
+Each step was profile-driven (`cProfile`), and the benchmark runner fails if any program's output changes. The full write-up is in [LIMITATIONS.md](LIMITATIONS.md#q-01-speed).
 
 ## Examples
 
@@ -205,15 +240,20 @@ A **tree-walking interpreter** with one method per node type: `eval_Binary`, `ex
 
 ## Tests
 
-99 tests cover each stage: precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+102 tests cover each stage: precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+
+The suite runs against **either engine**, and both must pass:
 
 ```bash
-python3 -m unittest discover -s tests -t .
+python3 -m unittest discover -s tests -t .                     # closure compiler
+QUILL_ENGINE=tree python3 -m unittest discover -s tests -t .   # tree-walker
 ```
+
+On top of that, a **differential test** ([`tests/test_engines.py`](tests/test_engines.py)) runs every example, every benchmark and 45 edge-case programs through *both* engines and requires identical output, or the identical error at the same line and column. To check that the differential test itself works, a bug was injected on purpose into each of the compiler's 15 fast paths; all 15 were caught.
 
 ## Known limitations
 
-Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: speed.**
+Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: recursion depth.**
 
 ## Roadmap
 
@@ -227,8 +267,9 @@ Quill's known limitations, including speed, recursion depth and the size of the 
 - [x] Maps / dictionaries: `{"key": value}`
 - [x] Static resolver: catches name errors before running, binds variables to scopes
 - [x] `split()` for strings
-- [x] Speed, round 1: profiled and optimized the tree-walker, **2.35× faster** (see [LIMITATIONS.md](LIMITATIONS.md#q-01-speed))
-- [ ] Speed, round 2: compile the AST to Python closures
+- [x] Speed, round 1: profiled and optimized the tree-walker, **2.35× faster**
+- [x] Speed, round 2: closure compiler, **6.1× faster** overall, verified against the tree-walker by differential testing
+- [ ] Deeper recursion (currently about 2,450 nested calls)
 - [ ] Anonymous functions: `fn(x) { x * 2 }`
 - [ ] Browser playground
 - [ ] CI with GitHub Actions

@@ -2,7 +2,7 @@
 
 A running record of Quill's known limitations: what they are, how much they matter, and what's been done about them. Entries are never deleted. When one is fixed it moves to **Resolved** with the date and what changed.
 
-**Next up:** [Q-01 Speed](#q-01-speed)
+**Next up:** [Q-02 Recursion depth](#q-02-recursion-depth-capped-around-2450) (proposed 2026-12-21, after Q-01 speed work reached 6.1×)
 
 | Status | Meaning |
 |---|---|
@@ -15,8 +15,8 @@ A running record of Quill's known limitations: what they are, how much they matt
 
 | ID | Limitation | Area | Impact | Status |
 |---|---|---|---|---|
-| [Q-01](#q-01-speed) | Slow: tree-walking interpreter | Performance | High | 🟡 Next (2.35× faster so far) |
-| [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🔴 Open (improved from ~1,200) |
+| [Q-01](#q-01-speed) | Slower than production languages | Performance | Medium (was High) | 🔴 Open (**6.1× faster** than baseline) |
+| [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🟡 Next (improved from ~1,200) |
 | [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🔴 Open |
 | [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🔴 Open |
 | [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🔴 Open |
@@ -34,16 +34,18 @@ A running record of Quill's known limitations: what they are, how much they matt
 
 ### Q-01 Speed
 
-**Status:** 🟡 Next (option 1 done, option 2 next) · **Impact:** High · **Opened:** 2026-12-21
+**Status:** 🔴 Open (options 1 and 2 done: 6.1× faster) · **Impact:** Medium (was High) · **Opened:** 2026-12-21
 
-Quill evaluates programs by walking the AST: every operation is several Python method calls, a `getattr` dispatch, and for control flow, a Python exception (`return`, `break` and `continue` are all exceptions).
+Originally, Quill evaluated programs by walking the AST: every operation was several Python method calls, a `getattr` dispatch, and for control flow, a Python exception (`return`, `break` and `continue` were all exceptions). Quill now compiles the AST to Python closures by default (`compiler.py`). The tree-walker is kept as a reference engine (`python3 quill.py --tree`).
+
+**Where it stands:** `fib(25)` takes 0.22s, down from 1.30s. That's fine for scripts and teaching, but still far slower than CPython itself, because every Quill operation is at least one Python function call. Going meaningfully faster would mean leaving Python (e.g. a VM in C or Rust), which is outside this project's scope. Impact lowered to Medium.
 
 **Measuring:** `python3 benchmarks/run.py` runs six benchmarks, each aimed at a different part of the interpreter. It compares them against `benchmarks/baseline.json` (best of 3, in-process) and **fails if any benchmark's output changes**, so an optimization can't quietly break behaviour.
 
 **Options, from cheapest to biggest:**
 1. ✅ **Profile and fix hot spots in the tree-walker.** Done 2026-12-21: **2.35× faster.**
-2. **Compile the AST to Python closures.** Each node becomes a pre-built Python function, so dispatch happens once instead of on every evaluation. Often 3–5× faster than a plain tree-walker. ⬅ **next**
-3. **Bytecode compiler + stack VM.** The "real" answer that CPython and Lua use. The biggest rewrite and the strongest portfolio story, though in Python the gain over option 2 is modest.
+2. ✅ **Compile the AST to Python closures.** Done 2026-12-21: **6.1× faster** than baseline.
+3. **Bytecode compiler + stack VM.** The "real" answer that CPython and Lua use. In Python, a bytecode loop is usually *not* faster than closures, since each instruction still costs Python-level work, so this would be for the learning and portfolio value, not speed. It would also lift the recursion limit (Q-02), because the VM keeps its own call stack.
 
 #### Progress log
 
@@ -80,9 +82,40 @@ Changes:
 
 Side effect: the call path uses fewer Python stack frames, so the recursion limit roughly **doubled** (Q-02).
 
+**2026-12-21: Option 2, closure compiler: 9.60s → 1.57s total (6.12× vs baseline, 2.58× vs option 1).**
+
+`compiler.py` walks the AST **once** and turns each node into a Python closure that already knows its node type, operator, children and the resolved scope depth of its variables. Running the program is then just calling closures. Main techniques:
+
+| Technique | What it replaces |
+|---|---|
+| Each node compiled once into a closure | Re-examining node type, operator and children on every evaluation |
+| `env` passed as an argument to every closure | Saving, swapping and restoring `self.env` in `try`/`finally` around every block and call |
+| **Control flow as return values:** statements return `None`, `BREAK`, `CONTINUE` or a `Return(value)` object, checked with `is` | Python exceptions for `return`, `break` and `continue` |
+| Variable access specialized by resolved depth (global / depth 0 / depth 1 / deeper) | Generic depth handling on every read |
+| Hand-written fast paths for `+ - * < <= > >= ==`, plus `x OP <number literal>` variants (`i + 1`, `n < 2`) that type-check only one side | A call to the generic operator function |
+| Fast path for list indexing with an in-range int | Full checked-index logic on every `xs[i]` |
+| Statement lists compiled into a single runner, special-cased for 1 and 2 statements | A loop over statements for every block |
+
+| Benchmark | Baseline | Option 1 | Option 2 | vs baseline |
+|---|---|---|---|---|
+| closures | 0.874 s | 0.536 s | 0.215 s | 4.06× |
+| fib | 1.300 s | 0.529 s | 0.221 s | 5.89× |
+| for_loop | 1.818 s | 0.884 s | 0.366 s | 4.97× |
+| lists | 1.019 s | 0.434 s | 0.143 s | 7.11× |
+| strings_maps | 1.298 s | 0.650 s | 0.277 s | 4.69× |
+| while_loop | 3.287 s | 1.048 s | 0.346 s | 9.51× |
+| **Total** | **9.596 s** | **4.082 s** | **1.568 s** | **6.12×** |
+
+**Keeping two engines correct:**
+- The whole test suite runs against either engine (`QUILL_ENGINE=tree` selects the tree-walker), and both pass all 102 tests.
+- `tests/test_engines.py` is a **differential test**. It runs every example, every benchmark and 45 edge-case programs through *both* engines and requires identical printed output, or the identical error message at the same line and column.
+- **Checking the checker:** a bug was injected on purpose into each of the 15 specialized fast paths (e.g. `<` behaving like `<=`, `==` using Python's `True == 1`). All 15 are caught. The first round of this exercise found two gaps in the edge cases: the general `==` path was never reached (my test used a literal, which takes the constant path), and `>=` vs `>` was never tested at equal values. Both were fixed by adding cases.
+
+**Cost:** the test suite now takes about 6s instead of 0.1s, because the differential test runs every benchmark on both engines. **Recursion depth is unchanged** at about 2,450 (Q-02): closures use about as many Python frames per Quill call as the tuned tree-walker.
+
 ### Q-02 Recursion depth capped around 2,450
 
-**Status:** 🔴 Open · **Impact:** Medium · **Opened:** 2026-12-21 · **Improved:** 2026-12-21 (~1,200 → ~2,450, as a side effect of Q-01 option 1)
+**Status:** 🟡 Next · **Impact:** Medium · **Opened:** 2026-12-21 · **Improved:** 2026-12-21 (~1,200 → ~2,450, as a side effect of Q-01 option 1; unchanged by the closure compiler)
 
 Each Quill call uses about 4 Python stack frames (down from about 8), and Python's recursion limit is set to 10,000, so Quill tops out at roughly **2,450 nested calls**. Past that, Quill reports a clean `Stack overflow: too much recursion` error (it doesn't crash), but deeply recursive programs that would work in other languages fail.
 

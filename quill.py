@@ -4,10 +4,14 @@ Quill command-line entry point.
 
     python3 quill.py program.quill    run a file
     python3 quill.py                  start the interactive REPL
+
+Add --tree to use the reference tree-walking interpreter instead of the
+default closure compiler (useful for comparing the two engines).
 """
 
 import sys
 
+from compiler import CompiledInterpreter
 from errors import QuillError
 from interpreter import Interpreter, QuillRuntimeError, stringify
 from lexer import TokenType, tokenize
@@ -22,7 +26,7 @@ def run_source(source, interpreter):
     return interpreter.run(statements)
 
 
-def run_file(path):
+def run_file(path, engine):
     try:
         with open(path, encoding="utf-8") as f:
             source = f.read()
@@ -31,7 +35,7 @@ def run_file(path):
         return EX_NOINPUT
 
     try:
-        run_source(source, Interpreter())
+        run_source(source, engine())
     except QuillError as e:
         print(e.pretty(source), file=sys.stderr)
         # Runtime errors -> 70; syntax/name errors (caught before running) -> 65
@@ -54,9 +58,9 @@ def needs_more_input(source):
     return False
 
 
-def repl():
+def repl(engine):
     print("Quill REPL. Type 'exit' or press Ctrl-D to quit.")
-    interpreter = Interpreter(repl=True)
+    interpreter = engine(repl=True)
     while True:
         try:
             source = input("quill> ")
@@ -90,12 +94,17 @@ def repl():
 
 
 def main(argv):
-    if len(argv) > 2:
-        print("Usage: python3 quill.py [script.quill]", file=sys.stderr)
+    args = argv[1:]
+    engine = CompiledInterpreter
+    if "--tree" in args:
+        args.remove("--tree")
+        engine = Interpreter
+    if len(args) > 1 or any(a.startswith("-") for a in args):
+        print("Usage: python3 quill.py [--tree] [script.quill]", file=sys.stderr)
         return EX_USAGE
-    if len(argv) == 2:
-        return run_file(argv[1])
-    return repl()
+    if args:
+        return run_file(args[0], engine)
+    return repl(engine)
 
 
 if __name__ == "__main__":
