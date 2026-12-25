@@ -1,0 +1,52 @@
+# Higher-order functions: functions that take or return functions.
+# Anonymous functions (fn(x) { ... }) make these pleasant to use.
+
+fn map(xs, f) {
+    let out = []
+    for x in xs { push(out, f(x)) }
+    return out
+}
+
+fn filter(xs, keep) {
+    let out = []
+    for x in xs {
+        if keep(x) { push(out, x) }
+    }
+    return out
+}
+
+fn reduce(xs, f, start) {
+    let acc = start
+    for x in xs { acc = f(acc, x) }
+    return acc
+}
+
+# Returns a NEW function: f applied after g.
+fn compose(f, g) {
+    return fn(x) { return f(g(x)) }
+}
+
+let nums = range(1, 11)
+let evens = filter(nums, fn(n) { return n % 2 == 0 })
+let squares = map(evens, fn(n) { return n * n })
+let total = reduce(squares, fn(a, b) { return a + b }, 0)
+
+print("evens:  ", evens)
+print("squared:", squares)
+print("sum:    ", total)
+
+# A function that builds functions, each remembering its own `n`.
+fn adder(n) {
+    return fn(x) { return x + n }
+}
+let add10 = adder(10)
+let double_then_add10 = compose(add10, fn(x) { return x * 2 })
+print(double_then_add10(5))
+
+# Recursion through a `let` name works too.
+let fact = fn(n) {
+    if n < 2 { return 1 }
+    return n * fact(n - 1)
+}
+print(map([1, 5, 10], fact))
+print(fact)

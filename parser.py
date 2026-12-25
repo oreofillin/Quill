@@ -94,6 +94,11 @@ class Parser:
     def check(self, *types):
         return self.peek().type in types
 
+    def check_next(self, type_):
+        """Look one token past peek() (used to tell `fn name(` from `fn(`)."""
+        nxt = self.tokens[min(self.pos + 1, len(self.tokens) - 1)]
+        return nxt.type == type_
+
     def match(self, *types):
         """If the next token is one of `types`, consume it and return True."""
         if self.check(*types):
@@ -128,7 +133,10 @@ class Parser:
     def statement(self):
         if self.match(T.LET):
             return self.let_statement()
-        if self.match(T.FN):
+        # `fn name(...)` is a definition; `fn(...)` is an anonymous function
+        # expression (handled in primary), e.g. an immediately-called one.
+        if self.check(T.FN) and self.check_next(T.IDENT):
+            self.advance()
             return self.fn_definition()
         if self.match(T.IF):
             return self.if_statement()
@@ -164,11 +172,28 @@ class Parser:
     def let_statement(self):
         name = self.expect(T.IDENT, "Expected a variable name after 'let'")
         self.expect(T.EQUAL, f"Expected '=' after 'let {name.value}'")
-        return N.Let(name, self.expression())
+        value = self.expression()
+        if isinstance(value, N.Lambda) and value.name is None:
+            # Name inference (like JavaScript): `let square = fn(x) {...}`
+            # gives the function the name `square` for errors and printing.
+            value.name = name.value
+        return N.Let(name, value)
 
     def fn_definition(self):
         name = self.expect(T.IDENT, "Expected a function name after 'fn'")
         self.expect(T.LPAREN, f"Expected '(' after 'fn {name.value}'")
+        params, body = self.function_rest()
+        return N.FnDef(name, params, body)
+
+    def lambda_expression(self, keyword):
+        """fn(params) { body } as an expression -- `fn` already consumed."""
+        self.expect(T.LPAREN, "Expected a function name or '(' after 'fn'")
+        params, body = self.function_rest()
+        return N.Lambda(keyword, params, body)
+
+    def function_rest(self):
+        """Parameters and body, shared by named and anonymous functions
+        (the '(' is already consumed)."""
         params = []
         if not self.check(T.RPAREN):
             while True:
@@ -189,7 +214,7 @@ class Parser:
         finally:
             self.fn_depth -= 1
             self.loop_depth = outer_loop_depth
-        return N.FnDef(name, params, body)
+        return params, body
 
     def if_statement(self):
         condition = self.expression()
@@ -367,6 +392,8 @@ class Parser:
             return N.ListLiteral(tok, items)
         if self.match(T.LBRACE):
             return self.map_literal(tok)
+        if self.match(T.FN):
+            return self.lambda_expression(tok)
 
         raise ParseError(f"Expected an expression, but found {describe(tok)}", tok)
 

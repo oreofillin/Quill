@@ -132,9 +132,13 @@ class Resolver:
             scope.pending.discard(name)
             scope.defined[name] = True
 
+        self.function_body(stmt)
+
+    def function_body(self, fn):
+        """Shared by named (FnDef) and anonymous (Lambda) functions."""
         self.fn_level += 1
         try:
-            self.in_new_scope(stmt.body.statements, preset=stmt.params)
+            self.in_new_scope(fn.body.statements, preset=fn.params)
         finally:
             self.fn_level -= 1
 
@@ -206,6 +210,11 @@ class Resolver:
             self.resolve(key)
             self.resolve(value)
 
+    def visit_Lambda(self, expr):
+        # No name to declare; the body is a new function scope, exactly like
+        # a named function's.
+        self.function_body(expr)
+
     def visit_Index(self, expr):
         self.resolve(expr.target)
         self.resolve(expr.index)
@@ -224,7 +233,10 @@ class Resolver:
         # Walk local scopes from innermost outward.
         for hops, scope in enumerate(reversed(self.scopes)):
             if name in scope.defined:
-                if scope.defined[name] is False:
+                # `let x = x + 1` is an error, but `let f = fn(n) { f(n - 1) }`
+                # is fine: the function body only runs later, after `f` exists.
+                # Same rule as for globals below: only code that runs *now*.
+                if scope.defined[name] is False and scope.fn_level == self.fn_level:
                     raise ResolveError(f"Can't read '{name}' in its own initializer", token)
                 return hops
             if name in scope.pending:

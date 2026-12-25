@@ -86,9 +86,11 @@ class Environment:
 
 class QuillFunction:
     def __init__(self, decl, closure):
-        self.decl = decl          # the FnDef node
+        self.decl = decl          # the FnDef or Lambda node
         self.closure = closure    # the Environment where the fn was *defined*
-        self.name = decl.name.value
+        # FnDef names are tokens; a Lambda's name is inferred from
+        # `let name = fn(...)`, or None when it's truly anonymous.
+        self.name = decl.name.value if isinstance(decl, N.FnDef) else decl.name
         self.arity = len(decl.params)
         self.param_names = [p.value for p in decl.params]
         self.body = decl.body.statements
@@ -113,7 +115,14 @@ class QuillFunction:
         return None                   # falling off the end returns nil
 
     def __repr__(self):
-        return f"<fn {self.name}>"
+        return f"<fn {self.name}>" if self.name else "<fn>"
+
+
+def arity_error(fn, got, token):
+    """Shared by both engines so the message can't drift between them."""
+    s = "" if fn.arity == 1 else "s"
+    who = f"{fn.name}()" if fn.name else "anonymous fn"
+    return QuillRuntimeError(f"{who} takes {fn.arity} argument{s} but got {got}", token)
 
 
 class Builtin:
@@ -508,15 +517,17 @@ class Interpreter:
             raise QuillRuntimeError(
                 f"Can only call functions, not a {type_name(callee)}", expr.paren)
         if callee.arity is not None and len(args) != callee.arity:
-            s = "" if callee.arity == 1 else "s"
-            raise QuillRuntimeError(
-                f"{callee.name}() takes {callee.arity} argument{s} but got {len(args)}",
-                expr.paren)
+            raise arity_error(callee, len(args), expr.paren)
         try:
             return callee.call(self, args, expr.paren)
         except RecursionError:
             raise QuillRuntimeError(
                 "Stack overflow: too much recursion", expr.paren) from None
+
+    def eval_Lambda(self, expr):
+        # Same as a named function, just not stored under a name: the value
+        # IS the function, capturing the current environment as its closure.
+        return QuillFunction(expr, self.env)
 
     def eval_ListLiteral(self, expr):
         return [self.evaluate(item) for item in expr.items]

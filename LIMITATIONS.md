@@ -2,7 +2,7 @@
 
 A running record of Quill's known limitations: what they are, how much they matter, and what's been done about them. Entries are never deleted. When one is fixed it moves to **Resolved** with the date and what changed.
 
-**Next up:** [Q-04 No anonymous functions](#q-04-no-anonymous-functions) (proposed 2026-12-22, after Q-02 was resolved)
+**Next up:** [Q-05 Small standard library](#q-05-small-standard-library) (proposed 2026-12-22: with anonymous functions done, `sort`/`map`/`filter` built-ins that take a function are now possible)
 
 | Status | Meaning |
 |---|---|
@@ -18,8 +18,8 @@ A running record of Quill's known limitations: what they are, how much they matt
 | [Q-01](#q-01-speed) | Slower than production languages | Performance | Medium (was High) | 🔴 Open (**6.1× faster** than baseline) |
 | [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🟢 Resolved 2026-12-22 (now ~50,000) |
 | [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🔴 Open |
-| [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🟡 Next |
-| [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🔴 Open |
+| [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🟢 Resolved 2026-12-22 |
+| [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🟡 Next |
 | [Q-06](#q-06-no-way-to-handle-runtime-errors) | No way to handle runtime errors | Language | Medium | 🔴 Open |
 | [Q-07](#q-07-no-modules-or-imports) | No modules or imports | Language | Low | 🔴 Open |
 | [Q-08](#q-08-repl-has-no-line-editing-or-history) | REPL has no line editing or history | Tooling | Low | 🔴 Open |
@@ -121,22 +121,11 @@ The parser stops at the first error. A file with three typos takes three runs to
 
 **Fix:** *panic-mode error recovery*. After an error, skip tokens until a likely statement start (`let`, `fn`, `if`, `}`, ...), record the error, and keep parsing. Report all errors at the end. The resolver could do the same.
 
-### Q-04 No anonymous functions
-
-**Status:** 🔴 Open · **Impact:** Medium · **Opened:** 2026-12-21
-
-Every function needs a name, so passing a one-off function means declaring it first:
-```quill
-fn square(x) { return x * x }
-map(xs, square)
-```
-**Fix:** allow `fn(x) { return x * x }` as an expression. Parser: `fn` in `primary()` without a name. Resolver: same scope rules as `FnDef`. Interpreter: a `QuillFunction` with no name.
-
 ### Q-05 Small standard library
 
-**Status:** 🔴 Open · **Impact:** Medium · **Opened:** 2026-12-21
+**Status:** 🟡 Next · **Impact:** Medium · **Opened:** 2026-12-21
 
-Common operations are missing and have to be written by hand: `join`, `upper`/`lower`, `contains`/`index_of`, string and list slicing, `sort`, `min`/`max`, `abs`/`round`, `floor`. `split` was the most painful gap and is now done (Q-11).
+Common operations are missing and have to be written by hand: `join`, `upper`/`lower`, `contains`/`index_of`, string and list slicing, `sort`, `min`/`max`, `abs`/`round`, `floor`. `split` was the most painful gap and is now done (Q-11). Now that anonymous functions exist (Q-04), built-ins that *take* a function are the most valuable additions: `sort(xs, fn(a, b) {...})`, `map`, `filter`. They need a way for a built-in to call back into Quill code on both engines.
 
 ### Q-06 No way to handle runtime errors
 
@@ -171,6 +160,26 @@ Python 3.9 includes a (deprecated) standard-library module named `parser`. Ours 
 ---
 
 ## Resolved
+
+### Q-04 No anonymous functions
+
+**Status:** 🟢 Resolved 2026-12-22 · **Impact:** Medium · **Opened:** 2026-12-21
+
+Every function needed a name, so passing a one-off function meant declaring it first.
+
+**Resolution:** `fn(params) { body }` is now an expression, usable anywhere a value is:
+```quill
+print(map(xs, fn(x) { return x * x }))
+let add10 = adder(10)                    # adder returns fn(x) { return x + n }
+fn() { print("runs now") }()             # immediately called
+```
+- **Parser:** a new `Lambda` expression node, parsed in `primary()`. Named definitions and lambdas share `function_rest()` (params + body), so `return`/`break` context rules can't drift between them. At statement start, `fn name(` is a definition and `fn(` is an expression. That takes one token of lookahead (`check_next`).
+- **Name inference, as in JavaScript:** `let square = fn(x) {...}` names the function `square`, so it prints as `<fn square>` and errors say `square() takes 1 argument`. A truly anonymous function prints as `<fn>`, and its errors say `anonymous fn takes...`. The arity message moved to one shared `arity_error()` used by both engines.
+- **Resolver:** a lambda body is a function scope, exactly like a named function's (`function_body()` is shared).
+- **Resolver rule change:** `let f = fn(n) { ... f(n - 1) }` refers to `f` inside its own initializer. For globals this was already allowed. For locals it was rejected. The check now applies only to code that runs *immediately* (same function level), for both locals and globals: `let x = x + 1` and `let f = [f]` are still errors, while a function body that runs later may use the name. Calling such a function *during* the initializer (`let g = fn() { return g }()`) is caught at runtime.
+- **Engines:** the tree-walker's `eval_Lambda` and the compiler's `expr_Lambda` create a function capturing the current environment. The compiler compiles the body once, and every evaluation of the expression just wraps it with a new closure environment.
+
+**Tests:** parser shapes and errors, resolver scoping, behaviour (closures, counters, immediate calls, recursion through `let`, functions in lists and maps, arity errors) and 9 new differential cases. An injected bug (a lambda capturing the global environment instead of its own) was caught by 3 of them. New example: `examples/higher_order.quill` (map/filter/reduce/compose).
 
 ### Q-02 Recursion depth capped around 2,450
 

@@ -146,6 +146,57 @@ is_even(15001)"""
         self.assertIs(ev(src), False)
 
 
+class LambdaTests(unittest.TestCase):
+    def test_passed_as_argument(self):
+        src = """
+fn map(xs, f) { let out = []
+ for x in xs { push(out, f(x)) }
+ return out }
+print(map([1, 2, 3], fn(x) { return x * 10 }))"""
+        self.assertEqual(out(src), ["[10, 20, 30]"])
+
+    def test_closure_counter(self):
+        src = """
+fn counter() { let n = 0
+ return fn() { n = n + 1
+ return n } }
+let a = counter()
+let b = counter()
+a()
+print(a(), b())"""
+        self.assertEqual(out(src), ["2 1"])
+
+    def test_immediately_called(self):
+        self.assertEqual(ev("fn(a, b) { return a * b }(6, 7)"), 42)
+        self.assertEqual(out('fn() { print("now") }()'), ["now"])
+
+    def test_names_and_printing(self):
+        self.assertEqual(out("let sq = fn(x) { return x }\nprint(sq, fn() {}, type(sq))"),
+                         ["<fn sq> <fn> function"])
+
+    def test_local_recursion_through_let(self):
+        src = "fn f() { let fact = fn(n) { if n < 2 { return 1 } return n * fact(n - 1) }\n return fact(10) }\nf()"
+        self.assertEqual(ev(src), 3628800)
+
+    def test_stored_in_collections(self):
+        src = 'let ops = {"add": fn(a, b) { return a + b }}\nlet fs = [fn() { return 1 }]\nprint(ops["add"](2, 3), fs[0]())'
+        self.assertEqual(out(src), ["5 1"])
+
+    def test_implicit_nil(self):
+        self.assertIsNone(ev("fn() { }()"))
+
+    def test_arity_errors(self):
+        for src, msg in [("fn(x) { }(1, 2)", "anonymous fn takes 1 argument but got 2"),
+                         ("let sq = fn(x) { }\nsq()", "sq() takes 1 argument but got 0")]:
+            with self.subTest(src=src), self.assertRaises(QuillRuntimeError) as ctx:
+                run(src)
+            self.assertIn(msg, ctx.exception.message)
+
+    def test_called_during_own_initializer(self):
+        with self.assertRaises(QuillRuntimeError):
+            run("fn f() { let g = fn() { return g }()\n }\nf()")
+
+
 class ListTests(unittest.TestCase):
     def test_indexing(self):
         self.assertEqual(ev("let xs = [10, 20, 30]\nxs[0] + xs[-1]"), 40)
@@ -235,6 +286,12 @@ class ExampleProgramTests(unittest.TestCase):
             lines, _ = run(f.read())
         self.assertEqual(lines[:5], ["1", "2", "Fizz", "4", "Buzz"])
         self.assertEqual(lines[14], "FizzBuzz")
+
+    def test_higher_order_output(self):
+        with open(os.path.join(ROOT, "examples", "higher_order.quill")) as f:
+            lines, _ = run(f.read())
+        self.assertEqual(lines, ["evens:   [2, 4, 6, 8, 10]", "squared: [4, 16, 36, 64, 100]",
+                                 "sum:     220", "20", "[1, 120, 3628800]", "<fn fact>"])
 
 
 if __name__ == "__main__":

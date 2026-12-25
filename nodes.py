@@ -148,6 +148,17 @@ class For(Stmt):
 
 
 @dataclass
+class Lambda(Expr):
+    """An anonymous function expression: fn(x) { return x * x }"""
+    keyword: Token                 # the `fn` token, for error locations
+    params: List[Token]
+    body: "Block"
+    # Filled in by the parser for `let name = fn(...)` (name inference);
+    # None for a truly anonymous function.
+    name: Optional[str] = field(default=None, compare=False)
+
+
+@dataclass
 class Break(Stmt):
     keyword: Token
 
@@ -220,6 +231,10 @@ def _describe(node):
         return "Map", kids
     if isinstance(node, Index):
         return "Index", [("target: ", node.target), ("index: ", node.index)]
+    if isinstance(node, Lambda):
+        params = ", ".join(p.value for p in node.params)
+        label = f" {node.name}" if node.name else ""
+        return f"Lambda{label}({params})", [("", node.body)]
     if isinstance(node, IndexAssign):
         return "IndexAssign", [("target: ", node.target), ("index: ", node.index), ("value: ", node.value)]
     if isinstance(node, ExprStmt):

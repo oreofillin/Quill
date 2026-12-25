@@ -40,6 +40,10 @@ def sexpr(node):
     if isinstance(node, N.FnDef):
         params = " ".join(p.value for p in node.params)
         return f"(fn {node.name.value} ({params}) {sexpr(node.body)})"
+    if isinstance(node, N.Lambda):
+        params = " ".join(p.value for p in node.params)
+        name = f" {node.name}" if node.name else ""
+        return f"(lambda{name} ({params}) {sexpr(node.body)})"
     if isinstance(node, N.For):
         return f"(for {node.var.value} {sexpr(node.iterable)} {sexpr(node.body)})"
     if isinstance(node, N.Break):
@@ -153,6 +157,33 @@ class NewSyntaxTests(unittest.TestCase):
         self.assertEqual(p("if m == {} { }"), "(if (== m (map)) {})")
 
 
+class LambdaTests(unittest.TestCase):
+    def test_lambda_as_argument(self):
+        self.assertEqual(p("map(xs, fn(x) { return x * 2 })"),
+                         "(call map xs (lambda (x) {(return (* x 2))}))")
+
+    def test_let_infers_name(self):
+        self.assertEqual(p("let sq = fn(x) { return x * x }"),
+                         "(let sq (lambda sq (x) {(return (* x x))}))")
+        # Only a lambda directly assigned by `let` gets a name.
+        self.assertEqual(p("let fs = [fn() { }]"), "(let fs [(lambda () {})])")
+
+    def test_statement_start(self):
+        # `fn name(` is a definition; `fn(` starts an expression.
+        self.assertEqual(p("fn f() { }"), "(fn f () {})")
+        self.assertEqual(p("fn() { }()"), "(call (lambda () {}))")
+        self.assertEqual(p("fn(a, b) { return a }(1, 2)"),
+                         "(call (lambda (a b) {(return a)}) 1 2)")
+
+    def test_returning_a_lambda(self):
+        self.assertEqual(p("fn f() { return fn() { return 1 } }"),
+                         "(fn f () {(return (lambda () {(return 1)}))})")
+
+    def test_lambda_in_map_literal(self):
+        self.assertEqual(p('let m = {"id": fn(x) { return x }}'),
+                         "(let m (map ('id' (lambda (x) {(return x)}))))")
+
+
 class ErrorTests(unittest.TestCase):
     def test_errors(self):
         cases = [
@@ -174,6 +205,11 @@ class ErrorTests(unittest.TestCase):
             ('let m = {"a": 1', "Expected '}' to close the map"),
             # On the main thread's small default limit; a clean error, not a traceback.
             ("(" * 1000 + "1" + ")" * 1000, "Too much nesting"),
+            ("fn 1", "Expected a function name or '(' after 'fn'"),
+            ("let f = fn(a, a) { }", "Duplicate parameter 'a'"),
+            ("let f = fn(x) { return x ", "close the block"),
+            # A lambda body is its own context, just like a named function's.
+            ("while true { let f = fn() { break } }", "Can't use 'break' outside a loop"),
         ]
         for src, msg in cases:
             with self.subTest(src=src), self.assertRaises(ParseError) as ctx:

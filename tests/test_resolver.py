@@ -52,6 +52,13 @@ class StaticErrorTests(unittest.TestCase):
         self.assert_static_error("let y = 1\n{ let y = y + 1 }",
                                  "Can't read 'y' in its own initializer")
 
+    def test_lambdas(self):
+        self.assert_static_error("let f = fn(x) { return y }", "Undefined variable 'y'")
+        self.assert_static_error("let f = fn(x) { return x }\nprint(x)", "Undefined variable 'x'")
+        self.assert_static_error("let f = fn(n) { let n = 1 }", "'n' is already declared")
+        # Using the name directly (not inside a function body) is still an error.
+        self.assert_static_error("fn g() { let f = [f] }", "Can't read 'f' in its own initializer")
+
     def test_duplicate_local_declaration(self):
         self.assert_static_error("fn f() { let a = 1\n let a = 2 }",
                                  "'a' is already declared in this scope")
@@ -92,6 +99,11 @@ print(outer())
 
     def test_shadowing_in_nested_block(self):
         self.assertEqual(run("let x = 1\n{ let x = 2\n print(x) }\nprint(x)"), ["2", "1"])
+
+    def test_lambda_can_refer_to_its_own_let_name(self):
+        # The body only runs later, after the name exists (local and global).
+        run("let fact = fn(n) { if n < 2 { return 1 } return n * fact(n - 1) }")
+        run("fn f() { let fact = fn(n) { if n < 2 { return 1 } return n * fact(n - 1) }\n return fact(5) }")
 
 
 class LexicalScopeTests(unittest.TestCase):

@@ -33,7 +33,7 @@ against both engines and requires identical behaviour.
 from interpreter import (
     BINARY_OPS, Builtin, Environment, Interpreter, QuillFunction,
     QuillRuntimeError, _FAST_EQ, _NUM, _add, _compare_error, _arith_error,
-    quill_equal, stringify, type_name,
+    arity_error, quill_equal, stringify, type_name,
 )
 from lexer import TokenType as T
 import nodes as N
@@ -327,7 +327,7 @@ class Compiler:
             argv = [a(env) for a in args]
             if type(fn) is CompiledFunction:
                 if len(argv) != fn.arity:
-                    raise _arity_error(fn, len(argv), tok)
+                    raise arity_error(fn, len(argv), tok)
                 try:
                     sig = fn.code(Environment(fn.closure, dict(zip(fn.param_names, argv))))
                 except RecursionError:
@@ -335,13 +335,19 @@ class Compiler:
                 return None if sig is None else sig.value
             if type(fn) is Builtin:
                 if fn.arity is not None and len(argv) != fn.arity:
-                    raise _arity_error(fn, len(argv), tok)
+                    raise arity_error(fn, len(argv), tok)
                 try:
                     return fn.fn(interp, argv, tok)
                 except RecursionError:
                     raise QuillRuntimeError("Stack overflow: too much recursion", tok) from None
             raise QuillRuntimeError(f"Can only call functions, not a {type_name(fn)}", tok)
         return call
+
+    def expr_Lambda(self, node):
+        code = self.body(node.body.statements)   # compiled once, like stmt_FnDef
+        def lambda_(env):
+            return CompiledFunction(node, env, code)
+        return lambda_
 
     def expr_ListLiteral(self, node):
         items = [self.expr(i) for i in node.items]
@@ -391,11 +397,6 @@ class Compiler:
             t[interp._checked_index(t, i, tok)] = v
             return v
         return index_assign
-
-
-def _arity_error(fn, got, tok):
-    s = "" if fn.arity == 1 else "s"
-    return QuillRuntimeError(f"{fn.name}() takes {fn.arity} argument{s} but got {got}", tok)
 
 
 # ------------------------------------------------- specialized binary ops

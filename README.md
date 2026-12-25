@@ -36,7 +36,7 @@ Requires Python 3.9+. Nothing to install.
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
 python3 quill.py --tree examples/fib.quill    # same, on the reference tree-walker
-python3 -m unittest discover -s tests -t .   # run the 111 tests
+python3 -m unittest discover -s tests -t .   # run the 128 tests
 python3 benchmarks/run.py                    # benchmarks vs. baseline
 ```
 
@@ -68,6 +68,7 @@ Name error at line 1, col 1: Undefined variable 'prnt'. Did you mean 'print'?
 | For loops      | `for x in list`, `for c in "str"`, `for k in map`     |
 | Loop control   | `break`, `continue`                                   |
 | Functions      | `fn add(a, b) { return a + b }`, recursion, closures  |
+| Anonymous fns  | `map(xs, fn(x) { return x * 2 })`, `fn() { ... }()`   |
 | Lists          | `[1, 2, 3]`, `xs[0]`, `xs[-1]`, `xs[0] = 5`, `a + b`  |
 | Maps           | `{"a": 1, 2: "b"}`, `m["a"]`, `m["new"] = 3`          |
 | Comments       | `# to end of line`                                    |
@@ -238,10 +239,11 @@ Each step was profile-driven (`cProfile`), and the benchmark runner fails if any
 | [`examples/closures.quill`](examples/closures.quill) | Closures, functions as values, `map` |
 | [`examples/sort.quill`](examples/sort.quill) | Lists, in-place mutation, bubble sort |
 | [`examples/wordfreq.quill`](examples/wordfreq.quill) | `split`, maps, counting, `break` |
+| [`examples/higher_order.quill`](examples/higher_order.quill) | Anonymous functions, map/filter/reduce, compose |
 
 ## Tests
 
-111 tests cover each stage: deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+128 tests cover each stage: anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
 
 The suite runs against **either engine**, and both must pass:
 
@@ -254,7 +256,7 @@ On top of that, a **differential test** ([`tests/test_engines.py`](tests/test_en
 
 ## Known limitations
 
-Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: anonymous functions.**
+Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: a bigger standard library** (`sort`, `map`, `filter` that take functions, string helpers).
 
 ## Roadmap
 
@@ -271,7 +273,7 @@ Quill's known limitations, including speed, recursion depth and the size of the 
 - [x] Speed, round 1: profiled and optimized the tree-walker, **2.35× faster**
 - [x] Speed, round 2: closure compiler, **6.1× faster** overall, verified against the tree-walker by differential testing
 - [x] Deep recursion: about 50,000 nested calls (was about 2,450)
-- [ ] Anonymous functions: `fn(x) { x * 2 }`
+- [x] Anonymous functions: `fn(x) { return x * 2 }`, with name inference from `let`
 - [ ] Browser playground
 - [ ] CI with GitHub Actions
 
