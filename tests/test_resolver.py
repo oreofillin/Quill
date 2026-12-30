@@ -59,6 +59,13 @@ class StaticErrorTests(unittest.TestCase):
         # Using the name directly (not inside a function body) is still an error.
         self.assert_static_error("fn g() { let f = [f] }", "Can't read 'f' in its own initializer")
 
+    def test_try_catch_scopes(self):
+        # The error variable only exists inside the catch block.
+        self.assert_static_error("try { } catch err { }\nprint(err)", "Undefined variable 'err'")
+        self.assert_static_error("try { let x = 1 } catch e { }\nprint(x)", "Undefined variable 'x'")
+        self.assert_static_error("try { } catch e { let e = 2 }", "'e' is already declared")
+        self.assert_static_error("throw nope", "Undefined variable 'nope'")
+
     def test_duplicate_local_declaration(self):
         self.assert_static_error("fn f() { let a = 1\n let a = 2 }",
                                  "'a' is already declared in this scope")

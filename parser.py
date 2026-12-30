@@ -148,6 +148,10 @@ class Parser:
             return self.loop_control()
         if self.match(T.RETURN):
             return self.return_statement()
+        if self.match(T.TRY):
+            return self.try_statement()
+        if self.match(T.THROW):
+            return N.Throw(self.previous(), self.expression())
         if self.check(T.LBRACE) and not self.looks_like_map():
             return self.block()
         return N.ExprStmt(self.expression())
@@ -261,6 +265,18 @@ class Parser:
         if self.check(T.RBRACE, T.EOF) or not self.same_line():
             return N.Return(keyword, None)
         return N.Return(keyword, self.expression())
+
+    def try_statement(self):
+        """try { ... } catch err { ... }   (the name after catch is optional)"""
+        body = self.block()
+        self.expect(T.CATCH, "Expected 'catch' after the 'try' block")
+        name = self.previous() if self.match(T.IDENT) else None
+        if name is None and not self.check(T.LBRACE):
+            # e.g. `catch 5 {`: say what's allowed instead of "expected '{'".
+            raise ParseError(
+                f"Expected an error variable name or '{{' after 'catch', "
+                f"but found {describe(self.peek())}", self.peek())
+        return N.Try(body, name, self.block())
 
     def block(self):
         opener = self.expect(T.LBRACE, "Expected '{' to start a block")

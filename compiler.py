@@ -32,8 +32,8 @@ against both engines and requires identical behaviour.
 
 from interpreter import (
     BINARY_OPS, Builtin, Environment, Interpreter, QuillFunction,
-    QuillRuntimeError, _FAST_EQ, _NUM, _add, _compare_error, _arith_error,
-    arity_error, quill_equal, stringify, type_name,
+    QuillRuntimeError, StackOverflowError, ThrownError, _FAST_EQ, _NUM, _add, _compare_error, _arith_error,
+    arity_error, catchable, caught_value, quill_equal, stringify, type_name,
 )
 from lexer import TokenType as T
 import nodes as N
@@ -183,6 +183,35 @@ class Compiler:
             return None
         return for_
 
+    def stmt_Try(self, node):
+        body = self.stmt(node.body)                    # a Block (may elide its scope)
+        if node.name is None:
+            handler = self.stmt(node.handler)
+            def try_(env):
+                try:
+                    return body(env)       # return/break/continue signals pass through
+                except QuillRuntimeError as error:
+                    if not catchable(error):
+                        raise
+                    return handler(env)
+            return try_
+        name = node.name.value
+        handler = self.body(node.handler.statements)  # runs in a scope holding `name`
+        def try_catch(env):
+            try:
+                return body(env)
+            except QuillRuntimeError as error:
+                if not catchable(error):
+                    raise
+                return handler(Environment(env, {name: caught_value(error)}))
+        return try_catch
+
+    def stmt_Throw(self, node):
+        value, keyword = self.expr(node.value), node.keyword
+        def throw(env):
+            raise ThrownError(value(env), keyword)
+        return throw
+
     def stmt_Break(self, node):
         return lambda env: BREAK
 
@@ -331,7 +360,10 @@ class Compiler:
                 try:
                     sig = fn.code(Environment(fn.closure, dict(zip(fn.param_names, argv))))
                 except RecursionError:
-                    raise QuillRuntimeError("Stack overflow: too much recursion", tok) from None
+                    raise StackOverflowError(tok) from None
+                except StackOverflowError as error:
+                    error.unwind -= 1       # costs nothing unless an error happens
+                    raise
                 return None if sig is None else sig.value
             if type(fn) is Builtin:
                 if fn.arity is not None and len(argv) != fn.arity:
@@ -339,7 +371,10 @@ class Compiler:
                 try:
                     return fn.fn(interp, argv, tok)
                 except RecursionError:
-                    raise QuillRuntimeError("Stack overflow: too much recursion", tok) from None
+                    raise StackOverflowError(tok) from None
+                except StackOverflowError as error:
+                    error.unwind -= 1
+                    raise
             raise QuillRuntimeError(f"Can only call functions, not a {type_name(fn)}", tok)
         return call
 

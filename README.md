@@ -36,7 +36,7 @@ Requires Python 3.9+. Nothing to install.
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
 python3 quill.py --tree examples/fib.quill    # same, on the reference tree-walker
-python3 -m unittest discover -s tests -t .   # run the 149 tests
+python3 -m unittest discover -s tests -t .   # run the 171 tests
 python3 benchmarks/run.py                    # benchmarks vs. baseline
 ```
 
@@ -69,6 +69,7 @@ Name error at line 1, col 1: Undefined variable 'prnt'. Did you mean 'print'?
 | Loop control   | `break`, `continue`                                   |
 | Functions      | `fn add(a, b) { return a + b }`, recursion, closures  |
 | Anonymous fns  | `map(xs, fn(x) { return x * 2 })`, `fn() { ... }()`   |
+| Errors         | `try { ... } catch err { ... }`, `throw "msg"`, `throw {"code": 1}` |
 | Lists          | `[1, 2, 3]`, `xs[0]`, `xs[-1]`, `xs[0] = 5`, `a + b`  |
 | Maps           | `{"a": 1, 2: "b"}`, `m["a"]`, `m["new"] = 3`          |
 | Comments       | `# to end of line`                                    |
@@ -93,6 +94,7 @@ print(join(map(sort(words, len), upper), " "))   # THE FOX QUICK BROWN
 ### Semantics, and why
 
 - **Only `false` and `nil` are falsy.** `0`, `""` and `[]` are truthy, as in Ruby and Lua. A count of zero is never confused with "missing."
+- **`catch err` gets a built-in error's message, or exactly what was `throw`n**, any value, so a map can carry details. Only runtime errors are catchable. Syntax and name errors are reported before anything runs.
 - **No implicit type conversion.** `"x = " + 5` is an error with a hint to use `str()`, not a surprise like JavaScript's `"x = 5"`.
 - **Equality is type-strict.** `true == 1` is `false` (Python says `True`), while `1 == 1.0` is `true`.
 - **`and` / `or` short-circuit and return values**, so `name or "anonymous"` works.
@@ -256,10 +258,11 @@ Each step was profile-driven (`cProfile`), and the benchmark runner fails if any
 | [`examples/sort.quill`](examples/sort.quill) | Lists, in-place mutation, bubble sort |
 | [`examples/wordfreq.quill`](examples/wordfreq.quill) | `split`, maps, counting, `break` |
 | [`examples/higher_order.quill`](examples/higher_order.quill) | Anonymous functions, map/filter/reduce, compose |
+| [`examples/errors.quill`](examples/errors.quill) | `try` / `catch` / `throw`, errors as values, propagation |
 
 ## Tests
 
-149 tests cover each stage: the standard library (including callbacks into Quill code on both engines), anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+171 tests cover each stage: error handling (including recovering from stack overflow), the standard library (including callbacks into Quill code on both engines), anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
 
 The suite runs against **either engine**, and both must pass:
 
@@ -272,7 +275,7 @@ On top of that, a **differential test** ([`tests/test_engines.py`](tests/test_en
 
 ## Known limitations
 
-Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: error handling** (`try` / `catch`).
+Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: reporting every syntax error at once** (panic-mode error recovery).
 
 ## Roadmap
 
@@ -290,6 +293,7 @@ Quill's known limitations, including speed, recursion depth and the size of the 
 - [x] Speed, round 2: closure compiler, **6.1× faster** overall, verified against the tree-walker by differential testing
 - [x] Deep recursion: about 50,000 nested calls (was about 2,450)
 - [x] Anonymous functions: `fn(x) { return x * 2 }`, with name inference from `let`
+- [x] Error handling: `try` / `catch` / `throw`
 - [ ] Browser playground
 - [ ] CI with GitHub Actions
 

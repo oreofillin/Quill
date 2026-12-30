@@ -32,6 +32,10 @@ class LexerTests(unittest.TestCase):
         self.assertEqual([t.type for t in toks[:4]], [T.LET, T.IDENT, T.FN, T.IDENT])
         self.assertEqual(toks[1].value, "letter")
 
+    def test_error_handling_keywords(self):
+        self.assertEqual(types("try catch throw trying"),
+                         [T.TRY, T.CATCH, T.THROW, T.IDENT, T.EOF])
+
     def test_string_escapes(self):
         self.assertEqual(tokenize(r'"a\n\"b\""')[0].value, 'a\n"b"')
 

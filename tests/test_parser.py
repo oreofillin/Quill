@@ -52,6 +52,11 @@ def sexpr(node):
         return "(continue)"
     if isinstance(node, N.MapLiteral):
         return "(map" + "".join(f" ({sexpr(k)} {sexpr(v)})" for k, v in node.pairs) + ")"
+    if isinstance(node, N.Try):
+        name = f" {node.name.value}" if node.name else ""
+        return f"(try {sexpr(node.body)} catch{name} {sexpr(node.handler)})"
+    if isinstance(node, N.Throw):
+        return f"(throw {sexpr(node.value)})"
     if isinstance(node, N.Return):
         return "(return)" if node.value is None else f"(return {sexpr(node.value)})"
     raise TypeError(node)
@@ -184,6 +189,23 @@ class LambdaTests(unittest.TestCase):
                          "(let m (map ('id' (lambda (x) {(return x)}))))")
 
 
+class TryCatchParseTests(unittest.TestCase):
+    def test_try_catch(self):
+        self.assertEqual(p("try { f() } catch err { print(err) }"),
+                         "(try {(call f)} catch err {(call print err)})")
+
+    def test_bare_catch_and_newline_before_catch(self):
+        self.assertEqual(p("try { f() }\ncatch { }"), "(try {(call f)} catch {})")
+
+    def test_throw(self):
+        self.assertEqual(p('throw "bad " + x'), "(throw (+ 'bad ' x))")
+        self.assertEqual(p('throw {"code": 1}'), "(throw (map ('code' 1)))")
+
+    def test_try_in_function_with_return(self):
+        self.assertEqual(p("fn f() { try { return 1 } catch e { return 2 } }"),
+                         "(fn f () {(try {(return 1)} catch e {(return 2)})})")
+
+
 class ErrorTests(unittest.TestCase):
     def test_errors(self):
         cases = [
@@ -206,6 +228,13 @@ class ErrorTests(unittest.TestCase):
             # On the main thread's small default limit; a clean error, not a traceback.
             ("(" * 1000 + "1" + ")" * 1000, "Too much nesting"),
             ("fn 1", "Expected a function name or '(' after 'fn'"),
+            ("try { }", "Expected 'catch' after the 'try' block"),
+            ("try { } catch 5 { }", "Expected an error variable name or '{' after 'catch', but found 5"),
+            ("try { } catch e", "Expected '{' to start a block"),
+            ("try x", "Expected '{' to start a block"),
+            ("throw", "Expected an expression"),
+            ("catch e { }", "Expected an expression, but found 'catch'"),
+            ("while true { try { } catch e { fn f() { break } } }", "Can't use 'break' outside a loop"),
             ("let f = fn(a, a) { }", "Duplicate parameter 'a'"),
             ("let f = fn(x) { return x ", "close the block"),
             # A lambda body is its own context, just like a named function's.

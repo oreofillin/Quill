@@ -1,0 +1,56 @@
+# Error handling: try / catch / throw
+
+# Built-in runtime errors are caught as their message (a string).
+fn parse_number(text) {
+    try {
+        return num(text)
+    } catch err {
+        print("  can't parse", text, "->", err)
+        return nil
+    }
+}
+
+let inputs = ["42", "3.5", "abc", "7"]
+let numbers = filter(map(inputs, parse_number), fn(n) { return n != nil })
+print("parsed:", numbers)
+
+# throw raises your own error; any value can be thrown, e.g. a map with details.
+fn withdraw(balance, amount) {
+    if amount <= 0 {
+        throw {"code": "invalid", "amount": amount}
+    }
+    if amount > balance {
+        throw {"code": "insufficient", "short_by": amount - balance}
+    }
+    return balance - amount
+}
+
+for amount in [30, 500, -5] {
+    try {
+        print("balance now", withdraw(100, amount))
+    } catch e {
+        if e["code"] == "insufficient" {
+            print("declined: short by", e["short_by"])
+        } else {
+            print("rejected:", e)
+        }
+    }
+}
+
+# Errors travel up through function calls until something catches them.
+fn load_config(text) {
+    let config = {}
+    for line in split(text, "\n") {
+        let parts = split(line, "=")
+        if len(parts) != 2 { throw "bad line: " + line }
+        config[trim(parts[0])] = trim(parts[1])
+    }
+    return config
+}
+
+try {
+    print(load_config("name = quill\nversion = 1"))
+    print(load_config("name = quill\noops"))
+} catch {
+    print("config failed, using defaults")
+}

@@ -38,6 +38,47 @@ class QuillRuntimeError(QuillError):
         super().__init__(message, token.line, token.col)
 
 
+class ThrownError(QuillRuntimeError):
+    """`throw value`. Carries the Quill value itself, so `catch err` gets back
+    exactly what was thrown (a string, a map with details, ...). Uncaught,
+    it reports like any runtime error, at the `throw`."""
+
+    def __init__(self, value, token):
+        super().__init__(stringify(value), token)
+        self.value = value
+
+
+class StackOverflowError(QuillRuntimeError):
+    """Too much recursion. Catchable, but only after it has unwound UNWIND
+    Quill calls.
+
+    Why: when CPython (3.9) raises RecursionError it sets an "overflowed"
+    flag, and while that flag is set, going more than 50 frames deeper
+    *aborts the whole process* ("Fatal Python error: Cannot recover from
+    stack overflow"). A `catch` at the deepest level would run its handler
+    right at the edge of the stack, and a handler that calls anything would
+    crash Python. So the error passes through `try` blocks until it's
+    UNWIND calls (~4 Python frames each) away from the edge. Any handler
+    that does run then has room, and CPython has cleared its flag."""
+
+    UNWIND = 100
+
+    def __init__(self, token):
+        super().__init__("Stack overflow: too much recursion", token)
+        self.unwind = self.UNWIND      # decremented at each call site it passes
+
+
+def catchable(error):
+    """Can a `catch` handle this error right here? (See StackOverflowError.)"""
+    return type(error) is not StackOverflowError or error.unwind <= 0
+
+
+def caught_value(error):
+    """What `catch err` binds: the thrown value, or a built-in error's message.
+    Shared by both engines so they can't disagree."""
+    return error.value if isinstance(error, ThrownError) else error.message
+
+
 class BreakSignal(Exception):
     """Thrown by `break`, caught by the innermost loop."""
 
@@ -372,6 +413,28 @@ class Interpreter:
     def exec_Let(self, stmt):
         self.env.define(stmt.name.value, self.evaluate(stmt.value))
 
+    def exec_Try(self, stmt):
+        outer = self.env
+        try:
+            self.exec_Block(stmt.body)
+        except QuillRuntimeError as error:
+            # Only Quill runtime errors are caught. return/break/continue are
+            # separate signal exceptions and pass straight through, as does
+            # Ctrl-C (KeyboardInterrupt).
+            if not catchable(error):
+                raise
+            self.env = outer        # (blocks restore it already; be explicit)
+            if stmt.name is None:
+                self.exec_Block(stmt.handler)
+            else:
+                # Like a for-loop variable: the handler gets a fresh scope
+                # holding the error.
+                self.execute_block(stmt.handler.statements,
+                                   Environment(outer, {stmt.name.value: caught_value(error)}))
+
+    def exec_Throw(self, stmt):
+        raise ThrownError(self.evaluate(stmt.value), stmt.keyword)
+
     def exec_Block(self, stmt):
         if stmt.needs_scope:
             self.execute_block(stmt.statements, Environment(self.env))
@@ -520,8 +583,10 @@ class Interpreter:
         try:
             return callee.call(self, args, expr.paren)
         except RecursionError:
-            raise QuillRuntimeError(
-                "Stack overflow: too much recursion", expr.paren) from None
+            raise StackOverflowError(expr.paren) from None
+        except StackOverflowError as error:
+            error.unwind -= 1           # one more call away from the edge
+            raise
 
     def eval_Lambda(self, expr):
         # Same as a named function, just not stored under a name: the value

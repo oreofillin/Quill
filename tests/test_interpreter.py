@@ -197,6 +197,88 @@ print(a(), b())"""
             run("fn f() { let g = fn() { return g }()\n }\nf()")
 
 
+class TryCatchTests(unittest.TestCase):
+    def test_catches_runtime_errors_as_message(self):
+        self.assertEqual(out('try { num("abc") } catch err { print(err) }'),
+                         ['Can\'t convert "abc" to a number'])
+        self.assertEqual(out("try { let x = [1][3] } catch e { print(type(e)) }"), ["string"])
+
+    def test_no_error_skips_handler(self):
+        self.assertEqual(out('try { print("ok") } catch e { print("no") }\nprint("after")'),
+                         ["ok", "after"])
+
+    def test_throw_any_value(self):
+        self.assertEqual(out('try { throw "bad" } catch e { print(e) }'), ["bad"])
+        self.assertEqual(out('try { throw {"code": 404} } catch e { print(e["code"]) }'), ["404"])
+        self.assertEqual(out("try { throw nil } catch e { print(e) }"), ["nil"])
+
+    def test_bare_catch(self):
+        self.assertEqual(out('try { 1 / 0 } catch { print("caught") }'), ["caught"])
+
+    def test_uncaught_throw_is_a_runtime_error(self):
+        with self.assertRaises(QuillRuntimeError) as ctx:
+            run('let x = 1\nthrow "boom " + str(x)')
+        self.assertEqual((ctx.exception.message, ctx.exception.line, ctx.exception.col),
+                         ("boom 1", 2, 1))
+
+    def test_error_propagates_from_called_functions(self):
+        src = """
+fn check(age) { if age < 0 { throw "negative age" }
+ return age }
+fn load() { return check(-1) }
+try { load() } catch e { print("caught:", e) }"""
+        self.assertEqual(out(src), ["caught: negative age"])
+
+    def test_rethrow_and_nesting(self):
+        src = 'try { try { throw "a" } catch e { throw e + "b" } } catch e { print(e) }'
+        self.assertEqual(out(src), ["ab"])
+
+    def test_error_in_handler_propagates(self):
+        with self.assertRaises(QuillRuntimeError) as ctx:
+            run("try { 1 / 0 } catch e { [][0] }")
+        self.assertIn("out of range", ctx.exception.message)
+
+    def test_return_break_continue_pass_through(self):
+        self.assertEqual(ev("fn f() { try { return 1 } catch e { return 2 } }\nf()"), 1)
+        self.assertEqual(ev("fn f() { try { throw 0 } catch e { return 2 } }\nf()"), 2)
+        src = """
+for i in range(5) {
+    try { if i == 1 { continue }
+          if i == 3 { break }
+          print(i) } catch e { print("never") }
+}"""
+        self.assertEqual(out(src), ["0", "2"])
+
+    def test_catch_variable_is_scoped_and_shadows(self):
+        self.assertEqual(out('let e = "outer"\ntry { throw "x" } catch e { print(e) }\nprint(e)'),
+                         ["x", "outer"])
+
+    def test_closures_capture_each_caught_value(self):
+        src = "let fs = []\nfor i in range(2) { try { throw i * 10 } catch e { push(fs, fn() { return e }) } }\nprint(fs[0](), fs[1]())"
+        self.assertEqual(out(src), ["0 10"])
+
+    def test_errors_from_callbacks(self):
+        self.assertEqual(out("try { map([0], fn(x) { return 1 / x }) } catch e { print(e) }"),
+                         ["Division by zero"])
+
+    def test_state_before_error_is_kept(self):
+        self.assertEqual(out("let xs = []\ntry { push(xs, 1)\n 1 / 0\n push(xs, 2) } catch { }\nprint(xs)"),
+                         ["[1]"])
+
+    def test_stack_overflow_is_catchable_with_room_for_the_handler(self):
+        # Without the unwind rule, recursing inside this handler aborted CPython
+        # ("Fatal Python error: Cannot recover from stack overflow").
+        src = """
+fn depth(n) { if n == 0 { return 0 } return 1 + depth(n - 1) }
+fn f(n) { try { return f(n + 1) } catch e { return depth(60) } }
+f(0)"""
+        self.assertEqual(ev(src), 60)
+
+    def test_stack_overflow_caught_at_top_level(self):
+        self.assertEqual(out("fn f() { return f() }\ntry { f() } catch e { print(e) }"),
+                         ["Stack overflow: too much recursion"])
+
+
 class ListTests(unittest.TestCase):
     def test_indexing(self):
         self.assertEqual(ev("let xs = [10, 20, 30]\nxs[0] + xs[-1]"), 40)
@@ -286,6 +368,14 @@ class ExampleProgramTests(unittest.TestCase):
             lines, _ = run(f.read())
         self.assertEqual(lines[:5], ["1", "2", "Fizz", "4", "Buzz"])
         self.assertEqual(lines[14], "FizzBuzz")
+
+    def test_errors_example_output(self):
+        with open(os.path.join(ROOT, "examples", "errors.quill")) as f:
+            lines, _ = run(f.read())
+        self.assertEqual(lines, [
+            '  can\'t parse abc -> Can\'t convert "abc" to a number', "parsed: [42, 3.5, 7]",
+            "balance now 70", "declined: short by 400", 'rejected: {"code": "invalid", "amount": -5}',
+            '{"name": "quill", "version": "1"}', "config failed, using defaults"])
 
     def test_higher_order_output(self):
         with open(os.path.join(ROOT, "examples", "higher_order.quill")) as f:

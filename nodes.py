@@ -176,6 +176,20 @@ class FnDef(Stmt):
 
 
 @dataclass
+class Try(Stmt):
+    """try { body } catch name { handler }  -- `name` is None for bare `catch`."""
+    body: "Block"
+    name: Optional[Token]
+    handler: "Block"
+
+
+@dataclass
+class Throw(Stmt):
+    keyword: Token
+    value: Expr
+
+
+@dataclass
 class Return(Stmt):
     keyword: Token
     value: Optional[Expr]
@@ -259,6 +273,11 @@ def _describe(node):
     if isinstance(node, FnDef):
         params = ", ".join(p.value for p in node.params)
         return f"FnDef {node.name.value}({params})", [("", node.body)]
+    if isinstance(node, Try):
+        label = f"Try catch {node.name.value}" if node.name else "Try"
+        return label, [("body: ", node.body), ("catch: ", node.handler)]
+    if isinstance(node, Throw):
+        return "Throw", [("", node.value)]
     if isinstance(node, Return):
         return "Return", [] if node.value is None else [("", node.value)]
     return repr(node), []

@@ -54,6 +54,9 @@ class TokenType(Enum):
     IN = auto()
     BREAK = auto()
     CONTINUE = auto()
+    TRY = auto()
+    CATCH = auto()
+    THROW = auto()
     TRUE = auto()
     FALSE = auto()
     NIL = auto()
@@ -75,6 +78,9 @@ KEYWORDS = {
     "in": TokenType.IN,
     "break": TokenType.BREAK,
     "continue": TokenType.CONTINUE,
+    "try": TokenType.TRY,
+    "catch": TokenType.CATCH,
+    "throw": TokenType.THROW,
     "true": TokenType.TRUE,
     "false": TokenType.FALSE,
     "nil": TokenType.NIL,

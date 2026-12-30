@@ -2,7 +2,7 @@
 
 A running record of Quill's known limitations: what they are, how much they matter, and what's been done about them. Entries are never deleted. When one is fixed it moves to **Resolved** with the date and what changed.
 
-**Next up:** [Q-06 No way to handle runtime errors](#q-06-no-way-to-handle-runtime-errors) (proposed 2026-12-24, after Q-05: the last missing core language feature)
+**Next up:** [Q-03 Only the first syntax error is reported](#q-03-only-the-first-syntax-error-is-reported) (proposed 2026-12-30, after Q-06: the core language is now complete, so error reporting is the most visible gap)
 
 | Status | Meaning |
 |---|---|
@@ -17,10 +17,10 @@ A running record of Quill's known limitations: what they are, how much they matt
 |---|---|---|---|---|
 | [Q-01](#q-01-speed) | Slower than production languages | Performance | Medium (was High) | 🔴 Open (**6.1× faster** than baseline) |
 | [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🟢 Resolved 2026-12-22 (now ~50,000) |
-| [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🔴 Open |
+| [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🟡 Next |
 | [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🟢 Resolved 2026-12-22 |
 | [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🟢 Resolved 2026-12-24 (15 → 38 built-ins) |
-| [Q-06](#q-06-no-way-to-handle-runtime-errors) | No way to handle runtime errors | Language | Medium | 🟡 Next |
+| [Q-06](#q-06-no-way-to-handle-runtime-errors) | No way to handle runtime errors | Language | Medium | 🟢 Resolved 2026-12-30 |
 | [Q-07](#q-07-no-modules-or-imports) | No modules or imports | Language | Low | 🔴 Open |
 | [Q-08](#q-08-repl-has-no-line-editing-or-history) | REPL has no line editing or history | Tooling | Low | 🔴 Open |
 | [Q-09](#q-09-error-caret-misaligns-on-tab-indented-lines) | Error caret misaligns on tab-indented lines | Errors | Low | 🔴 Open |
@@ -115,17 +115,11 @@ Side effect: the call path uses fewer Python stack frames, so the recursion limi
 
 ### Q-03 Only the first syntax error is reported
 
-**Status:** 🔴 Open · **Impact:** Medium · **Opened:** 2026-12-21
+**Status:** 🟡 Next · **Impact:** Medium · **Opened:** 2026-12-21
 
 The parser stops at the first error. A file with three typos takes three runs to fix.
 
 **Fix:** *panic-mode error recovery*. After an error, skip tokens until a likely statement start (`let`, `fn`, `if`, `}`, ...), record the error, and keep parsing. Report all errors at the end. The resolver could do the same.
-
-### Q-06 No way to handle runtime errors
-
-**Status:** 🟡 Next · **Impact:** Medium · **Opened:** 2026-12-21
-
-Any runtime error, such as a missing map key or `num("abc")`, ends the program. There's no `try`/`catch`, so code has to check first (`has(m, k)`) to avoid errors. A `try { } catch err { }` statement would map naturally onto Python exceptions in the interpreter.
 
 ### Q-07 No modules or imports
 
@@ -154,6 +148,34 @@ Python 3.9 includes a (deprecated) standard-library module named `parser`. Ours 
 ---
 
 ## Resolved
+
+### Q-06 No way to handle runtime errors
+
+**Status:** 🟢 Resolved 2026-12-30 · **Impact:** Medium · **Opened:** 2026-12-21
+
+Any runtime error, such as a missing map key or `num("abc")`, ended the program.
+
+**Resolution:** `try { } catch err { }` and `throw value`:
+```quill
+try { let n = num(text) } catch err { print("bad number:", err) }
+throw {"code": "insufficient", "short_by": 40}     # any value
+```
+- **What `err` holds:** for a built-in runtime error, its message string. For `throw`, exactly the thrown value (string, map, anything), so callers can inspect structured errors. `catch { }` without a name is allowed. An uncaught `throw` reports like any runtime error, at the `throw`.
+- **What's catchable:** only Quill runtime errors. Syntax and name errors happen before anything runs. Ctrl-C (`KeyboardInterrupt`) isn't a Quill error.
+- **`return`/`break`/`continue` pass through `try`.** In the tree-walker they are separate signal exceptions that `except QuillRuntimeError` doesn't match. In the compiler they are return values, which the `try` closure passes back unchanged. A differential case catches the compiler dropping them (checked with an injected bug).
+- **Scope:** the handler gets a fresh scope holding `err` (like a `for` variable), so closures made in a handler capture their own error, and `err` doesn't leak out. Engines and resolver agree via `caught_value()`, which both engines share.
+- **New keywords:** `try`, `catch`, `throw`, so these can no longer be variable names.
+
+**Bug found and fixed: catching a stack overflow could abort CPython.** When CPython 3.9 raises `RecursionError` it sets an "overflowed" flag. While that flag is set, going 50+ frames deeper is a *fatal* error ("Cannot recover from stack overflow", exit 134). There's no exception, and the process just dies. A `catch` at the deepest level ran its handler at the very edge of the stack, so `catch e { return helper() }` crashed Python itself. Fix: `StackOverflowError` can only be caught **after it has unwound 100 Quill calls** (~400 Python frames). Each call site decrements a counter as the error passes (an extra `except` clause, which costs nothing unless an error happens; benchmarks unchanged). So any handler that runs has room, and CPython has cleared its flag. Removing the rule (injected bug) brings the abort back and crashes the test run, so it can't regress silently.
+
+**Caveats:**
+- How deep recursion gets before overflowing depends on the engine and the code. With a `try` at every level, the compiled engine reaches ~66,000 calls and the tree-walker ~33,000.
+- A handler that *restarts* the recursion (`catch e { return f(n + 1) }`) never finishes. Each overflow is caught 100 levels up and starts again. That's correct for such a program, and Ctrl-C stops it.
+- A stack overflow with fewer than 100 Quill calls on the stack (e.g. from a pathologically nested data structure) can't be caught. It is reported normally.
+
+**Not done (future ideas):** `finally` (its interaction with `return`/`break` is the tricky part), error types / `catch` by kind, stack traces for uncaught errors.
+
+**Tests:** lexer, parser shapes and errors, resolver scoping, behaviour (propagation through calls, rethrow, nesting, signals, closures, partial effects kept, errors in handlers and callbacks, stack overflow recovery), and 12 differential cases. New example: `examples/errors.quill`.
 
 ### Q-05 Small standard library
 

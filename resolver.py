@@ -171,6 +171,17 @@ class Resolver:
         if stmt.value is not None:
             self.resolve(stmt.value)
 
+    def visit_Try(self, stmt):
+        self.resolve(stmt.body)
+        if stmt.name is None:
+            self.resolve(stmt.handler)
+        else:
+            # Mirrors the engines: the handler runs in a new scope holding the error.
+            self.in_new_scope(stmt.handler.statements, preset=[stmt.name])
+
+    def visit_Throw(self, stmt):
+        self.resolve(stmt.value)
+
     def visit_Break(self, stmt):
         pass
 
