@@ -14,13 +14,6 @@ print("a:", a(), a(), a())   # 1 2 3
 print("b:", b())             # 1 -- b has its own count
 
 # Functions are values: pass them to other functions
-fn map(xs, f) {
-    let out = []
-    for x in xs {
-        push(out, f(x))
-    }
-    return out
-}
-
 fn square(x) { return x * x }
-print(map([1, 2, 3, 4, 5], square))   # [1, 4, 9, 16, 25]
+print(map([1, 2, 3, 4, 5], square))                 # [1, 4, 9, 16, 25]
+print(map([1, 2, 3], fn(x) { return x + 100 }))     # or inline: [101, 102, 103]

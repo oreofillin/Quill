@@ -291,7 +291,8 @@ class ExampleProgramTests(unittest.TestCase):
         with open(os.path.join(ROOT, "examples", "higher_order.quill")) as f:
             lines, _ = run(f.read())
         self.assertEqual(lines, ["evens:   [2, 4, 6, 8, 10]", "squared: [4, 16, 36, 64, 100]",
-                                 "sum:     220", "20", "[1, 120, 3628800]", "<fn fact>"])
+                                 "sum:     220", "20", "[1, 120, 3628800]", "<fn fact>",
+                                 "quick brown jumps over lazy the fox the dog"])
 
 
 if __name__ == "__main__":

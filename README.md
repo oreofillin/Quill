@@ -36,7 +36,7 @@ Requires Python 3.9+. Nothing to install.
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
 python3 quill.py --tree examples/fib.quill    # same, on the reference tree-walker
-python3 -m unittest discover -s tests -t .   # run the 128 tests
+python3 -m unittest discover -s tests -t .   # run the 149 tests
 python3 benchmarks/run.py                    # benchmarks vs. baseline
 ```
 
@@ -73,7 +73,22 @@ Name error at line 1, col 1: Undefined variable 'prnt'. Did you mean 'print'?
 | Maps           | `{"a": 1, 2: "b"}`, `m["a"]`, `m["new"] = 3`          |
 | Comments       | `# to end of line`                                    |
 
-**Built-ins:** `print(...)`, `str(x)`, `num(s)`, `len(x)`, `type(x)`, `input(prompt)`, `clock()`, `range(n)` / `range(a, b, step)`, strings: `split(s)` / `split(s, sep)`, lists: `push(xs, x)`, `pop(xs)`, maps: `keys(m)`, `values(m)`, `has(m, k)`, `remove(m, k)`
+**Built-ins** (38, all in [`stdlib.py`](stdlib.py)):
+
+| Group | Functions |
+|---|---|
+| Core | `print(...)` `input(prompt)` `type(x)` `str(x)` `num(s)` `len(x)` `range(n)` / `range(a, b, step)` `clock()` |
+| Strings | `split(s, sep?)` `join(xs, sep?)` `upper` `lower` `trim` `replace(s, old, new)` `starts_with` `ends_with` |
+| Search & slices | `contains(x, item)` `index_of(x, item)` `slice(x, start, end?)` `reverse(x)` (strings and lists) |
+| Lists | `push(xs, x)` `pop(xs)` `map(xs, f)` `filter(xs, f)` `reduce(xs, f, start)` `sort(xs, key?)` |
+| Maps | `keys(m)` `values(m)` `has(m, k)` `remove(m, k)` |
+| Numbers | `sum(xs)` `min` / `max` (a list or 2+ values) `abs` `round(x, digits?)` `floor` `ceil` `sqrt` |
+
+```quill
+let words = split("the quick brown fox")
+print(join(map(sort(words, len), upper), " "))   # THE FOX QUICK BROWN
+```
+`sort`, `reverse` and `slice` return new values. `round` rounds halves away from zero (`round(2.5)` is `3`, unlike Python's `2`). `join` and `sort` keep Quill's strict types: `join([1, 2])` is an error that suggests `map(xs, str)`.
 
 ### Semantics, and why
 
@@ -120,7 +135,8 @@ Recursion goes about 50,000 calls deep: programs run on a thread with a 1 GB sta
 | [`resolver.py`](resolver.py) | Static name checks; binds each variable to its scope | ~260 |
 | [`compiler.py`](compiler.py) | Compiles the AST to Python closures (default engine) | ~600 |
 | [`deepstack.py`](deepstack.py) | Runs programs on a big-stack thread so deep recursion works | ~120 |
-| [`interpreter.py`](interpreter.py) | Values, scopes, built-ins; reference tree-walking engine | ~700 |
+| [`interpreter.py`](interpreter.py) | Values, scopes; reference tree-walking engine | ~590 |
+| [`stdlib.py`](stdlib.py) | The 38 built-in functions, shared by both engines | ~470 |
 | [`quill.py`](quill.py) | CLI: run files, REPL, `--tree` engine flag | ~110 |
 | [`errors.py`](errors.py) | Shared error type with source-line display | ~30 |
 
@@ -243,7 +259,7 @@ Each step was profile-driven (`cProfile`), and the benchmark runner fails if any
 
 ## Tests
 
-128 tests cover each stage: anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+149 tests cover each stage: the standard library (including callbacks into Quill code on both engines), anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
 
 The suite runs against **either engine**, and both must pass:
 
@@ -256,7 +272,7 @@ On top of that, a **differential test** ([`tests/test_engines.py`](tests/test_en
 
 ## Known limitations
 
-Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: a bigger standard library** (`sort`, `map`, `filter` that take functions, string helpers).
+Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: error handling** (`try` / `catch`).
 
 ## Roadmap
 

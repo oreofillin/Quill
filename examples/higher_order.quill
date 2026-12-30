@@ -1,30 +1,6 @@
 # Higher-order functions: functions that take or return functions.
-# Anonymous functions (fn(x) { ... }) make these pleasant to use.
-
-fn map(xs, f) {
-    let out = []
-    for x in xs { push(out, f(x)) }
-    return out
-}
-
-fn filter(xs, keep) {
-    let out = []
-    for x in xs {
-        if keep(x) { push(out, x) }
-    }
-    return out
-}
-
-fn reduce(xs, f, start) {
-    let acc = start
-    for x in xs { acc = f(acc, x) }
-    return acc
-}
-
-# Returns a NEW function: f applied after g.
-fn compose(f, g) {
-    return fn(x) { return f(g(x)) }
-}
+# map, filter, reduce and sort are built in; anonymous functions
+# (fn(x) { ... }) make them pleasant to use.
 
 let nums = range(1, 11)
 let evens = filter(nums, fn(n) { return n % 2 == 0 })
@@ -34,6 +10,11 @@ let total = reduce(squares, fn(a, b) { return a + b }, 0)
 print("evens:  ", evens)
 print("squared:", squares)
 print("sum:    ", total)
+
+# Returns a NEW function: f applied after g.
+fn compose(f, g) {
+    return fn(x) { return f(g(x)) }
+}
 
 # A function that builds functions, each remembering its own `n`.
 fn adder(n) {
@@ -50,3 +31,7 @@ let fact = fn(n) {
 }
 print(map([1, 5, 10], fact))
 print(fact)
+
+# sort with a key function: longest word first, then joined back up.
+let words = split("the quick brown fox jumps over the lazy dog")
+print(join(sort(words, fn(w) { return -len(w) }), " "))

@@ -23,7 +23,6 @@ Before running, every program goes through the resolver (resolver.py), which
 checks names statically and tells each variable which scope it lives in.
 """
 
-import time
 
 from deepstack import run_deep
 from errors import QuillError
@@ -586,126 +585,8 @@ class Interpreter:
     # -- built-in functions ----------------------------------------------
 
     def _install_builtins(self):
-        def define(name, arity):
-            def register(fn):
-                self.globals.define(name, Builtin(name, arity, fn))
-                return fn
-            return register
-
-        @define("print", None)
-        def _print(interp, args, tok):
-            interp.output(" ".join(stringify(a) for a in args))
-
-        @define("str", 1)
-        def _str(interp, args, tok):
-            return stringify(args[0])
-
-        @define("num", 1)
-        def _num(interp, args, tok):
-            v = args[0]
-            if is_number(v):
-                return v
-            if isinstance(v, str):
-                try:
-                    return int(v)
-                except ValueError:
-                    try:
-                        return float(v)
-                    except ValueError:
-                        pass
-            raise QuillRuntimeError(
-                f"Can't convert {stringify(v, nested=True)} to a number", tok)
-
-        @define("len", 1)
-        def _len(interp, args, tok):
-            if not isinstance(args[0], (str, list, dict)):
-                raise QuillRuntimeError(
-                    f"len() needs a string, list, or map, got {type_name(args[0])}", tok)
-            return len(args[0])
-
-        @define("split", None)
-        def _split(interp, args, tok):
-            # split(s)       -> words, splitting on runs of whitespace
-            # split(s, sep)  -> pieces around each exact `sep` (keeps empties)
-            # split(s, "")   -> individual characters
-            if not 1 <= len(args) <= 2:
-                raise QuillRuntimeError(
-                    f"split() takes 1 or 2 arguments but got {len(args)}", tok)
-            s = args[0]
-            if not isinstance(s, str):
-                raise QuillRuntimeError(f"split() needs a string, got {type_name(s)}", tok)
-            if len(args) == 1:
-                return s.split()
-            sep = args[1]
-            if not isinstance(sep, str):
-                raise QuillRuntimeError(
-                    f"split() separator must be a string, got {type_name(sep)}", tok)
-            if sep == "":
-                return list(s)
-            return s.split(sep)
-
-        @define("range", None)
-        def _range(interp, args, tok):
-            if not 1 <= len(args) <= 3:
-                raise QuillRuntimeError("range() takes 1 to 3 arguments", tok)
-            if not all(type(a) is int for a in args):
-                raise QuillRuntimeError("range() needs whole numbers", tok)
-            if len(args) == 3 and args[2] == 0:
-                raise QuillRuntimeError("range() step can't be zero", tok)
-            return list(range(*args))
-
-        def need_map(name, v, tok):
-            if not isinstance(v, dict):
-                raise QuillRuntimeError(f"{name}() needs a map, got {type_name(v)}", tok)
-
-        @define("keys", 1)
-        def _keys(interp, args, tok):
-            need_map("keys", args[0], tok)
-            return list(args[0].keys())
-
-        @define("values", 1)
-        def _values(interp, args, tok):
-            need_map("values", args[0], tok)
-            return list(args[0].values())
-
-        @define("has", 2)
-        def _has(interp, args, tok):
-            need_map("has", args[0], tok)
-            key = args[1]
-            return (isinstance(key, str) or is_number(key)) and key in args[0]
-
-        @define("remove", 2)
-        def _remove(interp, args, tok):
-            need_map("remove", args[0], tok)
-            key = interp._checked_key(args[1], tok)
-            if key not in args[0]:
-                raise QuillRuntimeError(f"Key {stringify(key, nested=True)} not found in map", tok)
-            return args[0].pop(key)
-
-        @define("push", 2)
-        def _push(interp, args, tok):
-            if not isinstance(args[0], list):
-                raise QuillRuntimeError(f"push() needs a list, got {type_name(args[0])}", tok)
-            args[0].append(args[1])
-
-        @define("pop", 1)
-        def _pop(interp, args, tok):
-            if not isinstance(args[0], list):
-                raise QuillRuntimeError(f"pop() needs a list, got {type_name(args[0])}", tok)
-            if not args[0]:
-                raise QuillRuntimeError("pop() from an empty list", tok)
-            return args[0].pop()
-
-        @define("type", 1)
-        def _type(interp, args, tok):
-            return type_name(args[0])
-
-        @define("input", None)
-        def _input(interp, args, tok):
-            if len(args) > 1:
-                raise QuillRuntimeError("input() takes at most 1 argument", tok)
-            return interp.input_fn(stringify(args[0]) if args else "")
-
-        @define("clock", 0)
-        def _clock(interp, args, tok):
-            return time.time()
+        # The standard library lives in stdlib.py, shared by both engines.
+        # Imported here, not at the top: stdlib imports from this module.
+        from stdlib import BUILTINS
+        for name, arity, fn in BUILTINS:
+            self.globals.define(name, Builtin(name, arity, fn))

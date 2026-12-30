@@ -1,4 +1,4 @@
-# Word frequency: split, maps, for loops, and break
+# Word frequency: split, maps, for loops, break, and sort with a key
 let text = "the quick brown fox jumps over the lazy dog the fox"
 
 let counts = {}
@@ -19,3 +19,7 @@ for word in keys(counts) {
         break
     }
 }
+
+# Top 3 by count, using sort with a key function
+let top = slice(sort(keys(counts), fn(w) { return -counts[w] }), 0, 3)
+print("Top 3:", join(map(top, upper), ", "))

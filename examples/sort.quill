@@ -1,5 +1,5 @@
-# Bubble sort on a list, in place
-fn sort(xs) {
+# Bubble sort on a list, in place -- then checked against the built-in sort()
+fn bubble_sort(xs) {
     let n = len(xs)
     let swapped = true
     while swapped {
@@ -19,5 +19,7 @@ fn sort(xs) {
     return xs
 }
 
-print(sort([5, 2, 9, 1, 5, 6, -3]))
-print(sort(["pear", "apple", "fig"]))
+let nums = [5, 2, 9, 1, 5, 6, -3]
+print(sort(nums))                    # built-in: returns a new list
+print(bubble_sort(nums))             # ours: sorts nums itself
+print(bubble_sort(["pear", "apple", "fig"]) == sort(["pear", "apple", "fig"]))

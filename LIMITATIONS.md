@@ -2,7 +2,7 @@
 
 A running record of Quill's known limitations: what they are, how much they matter, and what's been done about them. Entries are never deleted. When one is fixed it moves to **Resolved** with the date and what changed.
 
-**Next up:** [Q-05 Small standard library](#q-05-small-standard-library) (proposed 2026-12-22: with anonymous functions done, `sort`/`map`/`filter` built-ins that take a function are now possible)
+**Next up:** [Q-06 No way to handle runtime errors](#q-06-no-way-to-handle-runtime-errors) (proposed 2026-12-24, after Q-05: the last missing core language feature)
 
 | Status | Meaning |
 |---|---|
@@ -19,8 +19,8 @@ A running record of Quill's known limitations: what they are, how much they matt
 | [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🟢 Resolved 2026-12-22 (now ~50,000) |
 | [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🔴 Open |
 | [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🟢 Resolved 2026-12-22 |
-| [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🟡 Next |
-| [Q-06](#q-06-no-way-to-handle-runtime-errors) | No way to handle runtime errors | Language | Medium | 🔴 Open |
+| [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🟢 Resolved 2026-12-24 (15 → 38 built-ins) |
+| [Q-06](#q-06-no-way-to-handle-runtime-errors) | No way to handle runtime errors | Language | Medium | 🟡 Next |
 | [Q-07](#q-07-no-modules-or-imports) | No modules or imports | Language | Low | 🔴 Open |
 | [Q-08](#q-08-repl-has-no-line-editing-or-history) | REPL has no line editing or history | Tooling | Low | 🔴 Open |
 | [Q-09](#q-09-error-caret-misaligns-on-tab-indented-lines) | Error caret misaligns on tab-indented lines | Errors | Low | 🔴 Open |
@@ -121,15 +121,9 @@ The parser stops at the first error. A file with three typos takes three runs to
 
 **Fix:** *panic-mode error recovery*. After an error, skip tokens until a likely statement start (`let`, `fn`, `if`, `}`, ...), record the error, and keep parsing. Report all errors at the end. The resolver could do the same.
 
-### Q-05 Small standard library
-
-**Status:** 🟡 Next · **Impact:** Medium · **Opened:** 2026-12-21
-
-Common operations are missing and have to be written by hand: `join`, `upper`/`lower`, `contains`/`index_of`, string and list slicing, `sort`, `min`/`max`, `abs`/`round`, `floor`. `split` was the most painful gap and is now done (Q-11). Now that anonymous functions exist (Q-04), built-ins that *take* a function are the most valuable additions: `sort(xs, fn(a, b) {...})`, `map`, `filter`. They need a way for a built-in to call back into Quill code on both engines.
-
 ### Q-06 No way to handle runtime errors
 
-**Status:** 🔴 Open · **Impact:** Medium · **Opened:** 2026-12-21
+**Status:** 🟡 Next · **Impact:** Medium · **Opened:** 2026-12-21
 
 Any runtime error, such as a missing map key or `num("abc")`, ends the program. There's no `try`/`catch`, so code has to check first (`has(m, k)`) to avoid errors. A `try { } catch err { }` statement would map naturally onto Python exceptions in the interpreter.
 
@@ -160,6 +154,31 @@ Python 3.9 includes a (deprecated) standard-library module named `parser`. Ours 
 ---
 
 ## Resolved
+
+### Q-05 Small standard library
+
+**Status:** 🟢 Resolved 2026-12-24 · **Impact:** Medium · **Opened:** 2026-12-21
+
+Common operations were missing and had to be written by hand: `join`, `upper`/`lower`, `contains`/`index_of`, slicing, `sort`, `min`/`max`, `abs`/`round`, `floor`.
+
+**Resolution:** 23 new built-ins (15 → 38), and every built-in moved out of `interpreter.py` into **`stdlib.py`**. It's one registry (`@builtin(name, arity)`) shared by both engines. Python-side names stay out of the way: it's not called `builtins.py`, which would shadow Python's own module.
+- **Strings:** `join(xs, sep?)`, `upper`, `lower`, `trim`, `replace(s, old, new)`, `starts_with`, `ends_with`
+- **Search and sequences** (strings and lists): `contains`, `index_of` (−1 when absent), `slice(x, start, end?)`, `reverse`
+- **Take a function:** `map`, `filter`, `reduce(xs, f, start)`, `sort(xs)` / `sort(xs, key)`
+- **Numbers:** `sum`, `min`/`max` (a list, or 2+ values), `abs`, `round(x, digits?)`, `floor`, `ceil`, `sqrt`
+
+**Design decisions:**
+- **Callbacks into Quill code** go through one helper, `call_function()`. Both engines' function objects share `.call(interp, args, tok)`, so built-ins don't know or care which engine runs them. Arity mistakes in callbacks get the usual message (`anonymous fn takes 2 arguments but got 1`), and errors inside a callback point at the line inside the callback.
+- **Strict types, as everywhere else in Quill:** `join([1, 2])` is an error that suggests `map(xs, str)`. `sort`/`min`/`max` won't compare a number with a string. `contains([1], true)` is false, because it uses Quill's `==`, not Python's (where `True == 1`).
+- **Nothing mutates its input** except `push`/`pop`/`remove`. `sort`, `reverse` and `slice` return new values. `map`/`filter`/`reduce` iterate a snapshot (like `for`), so a callback that pushes to the list can't loop forever.
+- **`round` rounds halves away from zero** (`round(2.5)` → 3, `round(-2.5)` → −3), the school rule, not Python's banker's rounding (`round(2.5) == 2`). It rounds the number as written (`Decimal(str(x))`), so `round(2.675, 2)` is 2.68, not 2.67 as Python's float rounding gives.
+- **Whole results are ints**, matching `6 / 2` → 3: `sqrt(16)` → 4, `floor`/`ceil`/`round` → ints.
+- **Stable `sort` with a key function** (`sort(words, len)`), instead of a comparator. Keys are computed once per item, and equal keys keep their order.
+- User code can still define its own `map` or `sort`. A global definition replaces the built-in (checked on both engines), so older programs keep working.
+
+**Tests:** `tests/test_stdlib.py` (values, exact result types such as `3` vs `3.0`, and every error message) plus 10 differential cases focused on callbacks. Injecting a bug into the compiled engine's callback path (`CompiledFunction.call`) was caught by 5 of them. That path had **no differential coverage before**, because no built-in called back into user functions until now. Examples updated: `closures`, `sort` (bubble sort checked against `sort()`), `higher_order` and `wordfreq` (top 3 via `sort` with a key) now use the built-ins.
+
+**Not done (future ideas):** slice *syntax* (`xs[1:3]`), string formatting/interpolation, `sort` with a comparator, map helpers like `entries`.
 
 ### Q-04 No anonymous functions
 
