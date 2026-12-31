@@ -4,7 +4,7 @@ import unittest
 
 from interpreter import QuillRuntimeError
 from tests.engine import Interpreter
-from parser import ParseError, parse
+from quill_parser import ParseError, parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

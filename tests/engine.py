@@ -13,7 +13,9 @@ import os
 from compiler import CompiledInterpreter
 from interpreter import Interpreter as TreeWalkInterpreter
 
-ENGINE = os.environ.get("QUILL_ENGINE", "compiled")
+# Unset or empty means the default, so `QUILL_ENGINE= python3 -m unittest ...`
+# (easy to produce from a script or CI matrix) doesn't break the run.
+ENGINE = os.environ.get("QUILL_ENGINE", "").strip().lower() or "compiled"
 
 if ENGINE == "tree":
     Interpreter = TreeWalkInterpreter

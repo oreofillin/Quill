@@ -5,7 +5,7 @@ in test_engines.py."""
 import unittest
 
 from interpreter import QuillRuntimeError
-from parser import parse
+from quill_parser import parse
 from tests.engine import Interpreter
 
 

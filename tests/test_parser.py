@@ -1,7 +1,7 @@
 import unittest
 
 import nodes as N
-from parser import ParseError, parse
+from quill_parser import ParseError, parse
 from nodes import _op
 
 
@@ -306,7 +306,7 @@ while true {
             "let = 1 let = 2": [1, 1],                             # same line
             "fn outer() {\n  fn inner() { let = 1 }\n  return 1 +\n}\nlet z": [2, 4, 5],
             ") ) ) let a = 1": [1],                                # garbage skipped once
-            "fn f() {\n  if true {\n    while true {\n": [4],     # nested unclosed: one report
+            "fn f() {\n  if true {\n    while true {\n": [3],     # nested unclosed: one report, after the last `{`
             "print(1, 2\nlet x = 3\nlet y =": [2, 3],             # missing `)` then keyword
         }
         for src, lines in cases.items():
@@ -325,7 +325,7 @@ while true {
         self.assertEqual(len(all_errors("let = 1\n" * 50)), 20)
 
     def test_multiple_errors_exception(self):
-        from parser import ParseErrors
+        from quill_parser import ParseErrors
         src = "let = 1\nlet = 2"
         with self.assertRaises(ParseErrors) as ctx:
             parse(src)
@@ -341,6 +341,35 @@ while true {
         with self.assertRaises(ParseError) as ctx:
             parse("let = 1")
         self.assertIs(type(ctx.exception), ParseError)
+
+
+class ErrorDisplayTests(unittest.TestCase):
+    """What `pretty()` prints under the source line."""
+
+    def pretty(self, src):
+        with self.assertRaises(ParseError) as ctx:
+            parse(src)
+        return ctx.exception.pretty(src).splitlines()
+
+    def test_caret_under_the_error(self):
+        self.assertEqual(self.pretty("let x = (1 + )")[1:],
+                         ["  1 | let x = (1 + )",
+                          "    |              ^"])
+
+    def test_caret_lines_up_on_tab_indented_lines(self):
+        # Tabs are copied into the caret line, so the terminal expands both
+        # lines the same way (the lexer counts a tab as one column).
+        lines = self.pretty("fn f() {\n\t\tlet = 1\n}")
+        self.assertEqual(lines[1:], ["  2 | \t\tlet = 1",
+                                     "    | \t\t    ^"])
+
+    def test_end_of_file_error_shows_the_unfinished_line(self):
+        # Used to say "line 3, col 1" and show nothing (the line after the
+        # trailing newline doesn't exist).
+        lines = self.pretty("print(1)\nlet x = (1 +\n\n")
+        self.assertEqual(lines, ["Syntax error at line 2, col 13: Expected an expression, but found end of file",
+                                 "  2 | let x = (1 +",
+                                 "    |             ^"])
 
 
 if __name__ == "__main__":

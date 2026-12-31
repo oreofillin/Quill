@@ -1,5 +1,7 @@
 # Quill
 
+[![tests](https://github.com/oreofillin/quill/actions/workflows/tests.yml/badge.svg)](https://github.com/oreofillin/quill/actions/workflows/tests.yml)
+
 Quill is a small, dynamically typed programming language with an interpreter written from scratch in Python. It uses no parser generators and no dependencies beyond the standard library.
 
 The project shows the full path code takes from text to execution:
@@ -30,13 +32,13 @@ print("b:", b())             # b: 1  (b has its own count)
 
 ## Quick start
 
-Requires Python 3.9+. Nothing to install.
+Requires Python 3.9+ (tested on 3.9 through 3.13; see [Python versions](#python-versions)). Nothing to install.
 
 ```bash
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
 python3 quill.py --tree examples/fib.quill    # same, on the reference tree-walker
-python3 -m unittest discover -s tests -t .   # run the 189 tests
+python3 -m unittest discover -s tests -t .   # run the 208 tests
 python3 benchmarks/run.py                    # benchmarks vs. baseline
 ```
 
@@ -54,6 +56,8 @@ quill> {"lang": "quill", "tags": [1, "two", nil]}
 quill> prnt("hi")
 Name error at line 1, col 1: Undefined variable 'prnt'. Did you mean 'print'?
 ```
+
+The REPL has line editing, and the arrow keys recall earlier lines, including from past sessions (saved in `~/.quill_history`).
 
 ## The language
 
@@ -139,22 +143,22 @@ Syntax error at line 3, col 1: Expected ')' after arguments, but found '}'
     | ^
 ```
 
-Recursion goes about 50,000 calls deep: programs run on a thread with a 1 GB stack ([deepstack.py](deepstack.py)), with Python's recursion limit sized to trip well before that stack runs out. Runaway recursion is reported as `Stack overflow: too much recursion`, never a Python crash.
+Recursion goes about 104,000 calls deep on Python 3.11+ (about 50,000 on 3.9/3.10, where each call costs more memory): programs run on a thread with a 1 GB stack ([deepstack.py](deepstack.py)), with Python's recursion limit sized to trip well before that stack runs out. Runaway recursion is reported as `Stack overflow: too much recursion`, never a Python crash.
 
 ## How it works
 
 | File | Role | Lines |
 |------|------|-------|
-| [`lexer.py`](lexer.py) | Source text → tokens | ~260 |
-| [`parser.py`](parser.py) | Tokens → AST (recursive descent) | ~410 |
-| [`nodes.py`](nodes.py) | AST node definitions + tree printer | ~250 |
-| [`resolver.py`](resolver.py) | Static name checks; binds each variable to its scope | ~260 |
-| [`compiler.py`](compiler.py) | Compiles the AST to Python closures (default engine) | ~600 |
-| [`deepstack.py`](deepstack.py) | Runs programs on a big-stack thread so deep recursion works | ~120 |
-| [`interpreter.py`](interpreter.py) | Values, scopes; reference tree-walking engine | ~590 |
+| [`lexer.py`](lexer.py) | Source text → tokens | ~290 |
+| [`quill_parser.py`](quill_parser.py) | Tokens → AST (recursive descent) | ~560 |
+| [`nodes.py`](nodes.py) | AST node definitions + tree printer | ~290 |
+| [`resolver.py`](resolver.py) | Static name checks; binds each variable to its scope | ~320 |
+| [`compiler.py`](compiler.py) | Compiles the AST to Python closures (default engine) | ~630 |
+| [`deepstack.py`](deepstack.py) | Runs programs on a big-stack thread so deep recursion works | ~140 |
+| [`interpreter.py`](interpreter.py) | Values, scopes; reference tree-walking engine | ~660 |
 | [`stdlib.py`](stdlib.py) | The 38 built-in functions, shared by both engines | ~470 |
-| [`quill.py`](quill.py) | CLI: run files, REPL, `--tree` engine flag | ~110 |
-| [`errors.py`](errors.py) | Shared error type with source-line display | ~30 |
+| [`quill.py`](quill.py) | CLI: run files, REPL (line editing, history), `--tree`, `--help` | ~170 |
+| [`errors.py`](errors.py) | Shared error type with source-line display | ~60 |
 
 ### 1. Lexer
 
@@ -175,7 +179,7 @@ or → and → not → equality → comparison → term (+ -) → factor (* / %)
 ```
 
 ```
-$ python3 parser.py "100 + 25 * 3"
+$ python3 quill_parser.py "100 + 25 * 3"
 ExprStmt
 └── Binary +
     ├── Literal 100
@@ -276,7 +280,7 @@ Each step was profile-driven (`cProfile`), and the benchmark runner fails if any
 
 ## Tests
 
-189 tests cover each stage: error recovery (every single-mistake program must give *exactly one* error, so recovery can't invent cascades), the command line end to end, error handling (including recovering from stack overflow), the standard library (including callbacks into Quill code on both engines), anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+208 tests cover each stage: error recovery (every single-mistake program must give *exactly one* error, so recovery can't invent cascades), the command line end to end (exit codes, `--help`, unreadable files), error display (caret placement with tabs), README accuracy (test count, line counts, links), error handling (including recovering from stack overflow), the standard library (including callbacks into Quill code on both engines), anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
 
 The suite runs against **either engine**, and both must pass:
 
@@ -287,9 +291,27 @@ QUILL_ENGINE=tree python3 -m unittest discover -s tests -t .   # tree-walker
 
 On top of that, a **differential test** ([`tests/test_engines.py`](tests/test_engines.py)) runs every example, every benchmark and 45 edge-case programs through *both* engines and requires identical output, or the identical error at the same line and column. To check that the differential test itself works, a bug was injected on purpose into each of the compiler's 15 fast paths; all 15 were caught.
 
+## Python versions
+
+Every version below passes the full suite on **both engines**, and runs the benchmarks with identical output. Each was also stress-tested by hand: deep recursion, runaway recursion, catching a stack overflow, Ctrl-C on an infinite loop, and REPL history. None prints a deprecation warning. CI runs all five on every push.
+
+| Python | Tests (both engines) | Max recursion | Peak memory, runaway recursion | Benchmarks vs. baseline |
+|---|---|---|---|---|
+| 3.9 | ✅ 208 | ~50,000 calls | ~320 MB | 6.1× |
+| 3.10 | ✅ 208 | ~50,000 calls | ~395 MB | 7.9× |
+| 3.11 | ✅ 208 | **~104,000 calls** | ~230 MB | 10.7× |
+| 3.12 | ✅ 208 | **~104,000 calls** | ~220 MB | 12.0× |
+| 3.13 | ✅ 208 | **~104,000 calls** | ~230 MB | 11.5× |
+
+Why the versions differ:
+- **Speed:** CPython itself got faster (3.11's adaptive interpreter), so the same Quill code runs about 2× faster on 3.12 than on 3.9.
+- **Recursion:** since 3.11, a call from Python code to Python code no longer uses the C stack, and frames are much smaller. So on 3.11+ the recursion limit is set by the stack budget alone, about twice as deep, and runaway recursion still uses *less* memory than 3.9 needs for half the depth. On 3.9/3.10, a 200,000-frame cap keeps memory in check. `deepstack.frame_limit()` picks the limit, and the tests check each version's own limit.
+
+To try another version without touching the system Python, [uv](https://docs.astral.sh/uv/) can install one: `uv python install 3.12`, then `$(uv python find 3.12) quill.py`.
+
 ## Known limitations
 
-Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: modules** (`import "other.quill"`).
+Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. Small rough edges (wording, CLI and REPL niceties) go in **[POLISH.md](POLISH.md)** and are patched before the next big item. **Next up: modules** (`import "other.quill"`).
 
 ## Roadmap
 
@@ -305,12 +327,13 @@ Quill's known limitations, including speed, recursion depth and the size of the 
 - [x] `split()` for strings
 - [x] Speed, round 1: profiled and optimized the tree-walker, **2.35× faster**
 - [x] Speed, round 2: closure compiler, **6.1× faster** overall, verified against the tree-walker by differential testing
-- [x] Deep recursion: about 50,000 nested calls (was about 2,450)
+- [x] Deep recursion: about 104,000 nested calls on Python 3.11+, 50,000 on 3.9/3.10 (was about 2,450)
 - [x] Anonymous functions: `fn(x) { return x * 2 }`, with name inference from `let`
 - [x] Error handling: `try` / `catch` / `throw`
 - [x] Every syntax and name error reported in one run (panic-mode recovery)
+- [x] CI with GitHub Actions (both engines, Linux and macOS)
+- [x] Polish pass: REPL history, tab-aware error carets, `--help`, friendlier file errors ([POLISH.md](POLISH.md))
 - [ ] Browser playground
-- [ ] CI with GitHub Actions
 
 ## Why build a language?
 

@@ -75,5 +75,17 @@ class LexerTests(unittest.TestCase):
         self.assertIs(type(ctx.exception), LexError)
 
 
+    def test_eof_sits_right_after_the_last_token(self):
+        # Not after trailing newlines or comments, so "found end of file"
+        # errors point at the line where the missing piece belongs.
+        for src, pos in [("", (1, 1)), ("let x = (1 +\n\n", (1, 13)),
+                         ("a\n  # trailing comment\n", (1, 2)),
+                         ('x = "two\nlines"\n', (2, 7))]:
+            with self.subTest(src=src):
+                eof = tokenize(src)[-1]
+                self.assertIs(eof.type, T.EOF)
+                self.assertEqual((eof.line, eof.col), pos)
+
+
 if __name__ == "__main__":
     unittest.main()

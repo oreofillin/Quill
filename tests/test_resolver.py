@@ -2,7 +2,7 @@ import unittest
 
 from interpreter import QuillRuntimeError
 from tests.engine import Interpreter
-from parser import parse
+from quill_parser import parse
 from resolver import ResolveError
 
 

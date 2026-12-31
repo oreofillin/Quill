@@ -21,9 +21,19 @@ class QuillError(Exception):
         lines = source.splitlines()
         if 1 <= self.line <= len(lines):
             gutter = str(self.line)
-            out += f"\n  {gutter} | {lines[self.line - 1]}"
-            out += f"\n  {' ' * len(gutter)} | {' ' * (self.col - 1)}^"
+            text = lines[self.line - 1]
+            out += f"\n  {gutter} | {text}"
+            out += f"\n  {' ' * len(gutter)} | {caret_padding(text, self.col)}^"
         return out
+
+
+def caret_padding(text, col):
+    """Whitespace that puts a caret under column `col` of `text`.
+
+    The lexer counts a tab as one column, but a terminal draws it several
+    columns wide. Copying each tab (and using a space for everything else)
+    makes the terminal expand the caret line exactly like the source line."""
+    return "".join("\t" if c == "\t" else " " for c in text[:col - 1])
 
 
 MAX_ERRORS = 20     # stop collecting after this many; the rest are usually noise

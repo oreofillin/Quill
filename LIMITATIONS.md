@@ -2,7 +2,9 @@
 
 A running record of Quill's known limitations: what they are, how much they matter, and what's been done about them. Entries are never deleted. When one is fixed it moves to **Resolved** with the date and what changed.
 
-**Next up:** [Q-07 No modules or imports](#q-07-no-modules-or-imports) (proposed 2026-12-30, after Q-03: the last language-level gap. Q-08–Q-10 are small polish items)
+Small rough edges (messages, CLI and REPL niceties, docs) are tracked separately in **[POLISH.md](POLISH.md)**. All open polish items are patched before the next item here is started.
+
+**Next up:** [Q-07 No modules or imports](#q-07-no-modules-or-imports) (proposed 2026-12-30: the last language-level gap. The polish items Q-08–Q-10 were patched first; see POLISH.md)
 
 | Status | Meaning |
 |---|---|
@@ -16,15 +18,15 @@ A running record of Quill's known limitations: what they are, how much they matt
 | ID | Limitation | Area | Impact | Status |
 |---|---|---|---|---|
 | [Q-01](#q-01-speed) | Slower than production languages | Performance | Medium (was High) | 🔴 Open (**6.1× faster** than baseline) |
-| [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🟢 Resolved 2026-12-22 (now ~50,000) |
+| [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🟢 Resolved 2026-12-22 (now ~50,000; ~104,000 on Python 3.11+) |
 | [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🟢 Resolved 2026-12-30 |
 | [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🟢 Resolved 2026-12-22 |
 | [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🟢 Resolved 2026-12-24 (15 → 38 built-ins) |
 | [Q-06](#q-06-no-way-to-handle-runtime-errors) | No way to handle runtime errors | Language | Medium | 🟢 Resolved 2026-12-30 |
 | [Q-07](#q-07-no-modules-or-imports) | No modules or imports | Language | Low | 🟡 Next |
-| [Q-08](#q-08-repl-has-no-line-editing-or-history) | REPL has no line editing or history | Tooling | Low | 🔴 Open |
-| [Q-09](#q-09-error-caret-misaligns-on-tab-indented-lines) | Error caret misaligns on tab-indented lines | Errors | Low | 🔴 Open |
-| [Q-10](#q-10-parserpy-shares-a-name-with-an-old-stdlib-module) | `parser.py` shares a name with an old stdlib module | Code health | Low | 🔴 Open |
+| [Q-08](#q-08-repl-has-no-line-editing-or-history) | REPL has no line editing or history | Tooling | Low | 🟢 Resolved 2026-12-30 (→ [P-01](POLISH.md#p-01-repl-has-no-line-editing-or-history)) |
+| [Q-09](#q-09-error-caret-misaligns-on-tab-indented-lines) | Error caret misaligns on tab-indented lines | Errors | Low | 🟢 Resolved 2026-12-30 (→ [P-02](POLISH.md#p-02-error-caret-misaligns-on-tab-indented-lines)) |
+| [Q-10](#q-10-parserpy-shares-a-name-with-an-old-stdlib-module) | `parser.py` shares a name with an old stdlib module | Code health | Low | 🟢 Resolved 2026-12-30 (→ [P-03](POLISH.md#p-03-parserpy-shares-a-name-with-an-old-stdlib-module)) |
 | [Q-11](#q-11-no-string-split) | No string `split()` | Built-ins | Medium | 🟢 Resolved 2026-12-21 |
 | [Q-12](#q-12-map-keys-limited-to-strings-and-numbers) | Map keys limited to strings and numbers | Language | — | ⚪ By design |
 
@@ -119,27 +121,27 @@ Side effect: the call path uses fewer Python stack frames, so the recursion limi
 
 A program is one file. Fine for scripts, limiting for anything bigger. An `import "other.quill"` that runs the file and exposes its globals would be the simple version.
 
-### Q-08 REPL has no line editing or history
-
-**Status:** 🔴 Open · **Impact:** Low · **Opened:** 2026-12-21
-
-Arrow keys print `^[[A` instead of moving the cursor or recalling history, because `quill.py` doesn't load Python's `readline` module. **Fix:** `import readline` (wrapped in try/except, since it isn't available on Windows). Effectively a one-line change.
-
-### Q-09 Error caret misaligns on tab-indented lines
-
-**Status:** 🔴 Open · **Impact:** Low · **Opened:** 2026-12-21
-
-The lexer counts a tab as one column, but terminals display it as several, so the `^` under an error points too far left on tab-indented lines. **Fix:** in `QuillError.pretty()`, copy the tabs from the source line into the caret line instead of replacing them with spaces.
-
-### Q-10 `parser.py` shares a name with an old stdlib module
-
-**Status:** 🔴 Open · **Impact:** Low · **Opened:** 2026-12-21
-
-Python 3.9 includes a (deprecated) standard-library module named `parser`. Ours wins because the script's folder is searched first, and the stdlib module was removed in Python 3.10. Still, running Quill from an unusual working directory could import the wrong one. **Fix:** rename to `quill_parser.py`, or turn Quill into a package (`quill/parser.py`).
-
 ---
 
 ## Resolved
+
+### Q-08 REPL has no line editing or history
+
+**Status:** 🟢 Resolved 2026-12-30 · **Impact:** Low · **Opened:** 2026-12-21
+
+Arrow keys printed `^[[A` instead of moving the cursor or recalling history. **Resolution:** moved to the polish log as [P-01](POLISH.md#p-01-repl-has-no-line-editing-or-history) and fixed. `readline` is loaded when stdin is a terminal, with history kept across sessions in `~/.quill_history`.
+
+### Q-09 Error caret misaligns on tab-indented lines
+
+**Status:** 🟢 Resolved 2026-12-30 · **Impact:** Low · **Opened:** 2026-12-21
+
+The lexer counts a tab as one column, but terminals draw it wider, so the `^` pointed too far left. **Resolution:** [P-02](POLISH.md#p-02-error-caret-misaligns-on-tab-indented-lines). The caret line copies the source line's tabs, so it expands identically.
+
+### Q-10 `parser.py` shares a name with an old stdlib module
+
+**Status:** 🟢 Resolved 2026-12-30 · **Impact:** Low · **Opened:** 2026-12-21
+
+Python 3.9 ships a deprecated `parser` module, so ours could be shadowed in an unusual setup. **Resolution:** [P-03](POLISH.md#p-03-parserpy-shares-a-name-with-an-old-stdlib-module). Renamed to `quill_parser.py`.
 
 ### Q-03 Only the first syntax error is reported
 
@@ -265,8 +267,10 @@ Each Quill call used about 4 Python stack frames, and Python's recursion limit w
 
 **Caveats:**
 - Ctrl-C while a Quill program is waiting in `input()` only takes effect once input returns (an async exception can't interrupt a blocking C call).
-- The frame costs were measured on Python 3.9. Python 3.11+ uses less C stack per call, so the budget is conservative there.
-- 50,000 is still finite. Unlimited recursion would need a VM with its own heap-allocated call stack (Q-01 option 3).
+- The frame costs were measured on Python 3.9. Re-checked 2026-12-30 on 3.10–3.13: clean overflow errors and no crash, even with the cap removed.
+- Still finite (~50,000 / ~104,000 calls). Unlimited recursion would need a VM with its own heap-allocated call stack (Q-01 option 3).
+
+**Update 2026-12-30: version-aware cap** ([POLISH.md P-11](POLISH.md#p-11-recursion-cap-leaves-311-headroom-unused)). The 200,000-frame cap was sized for 3.9's memory cost per frame. Since Python 3.11, Python-to-Python calls skip the C stack and frames are much smaller, so on 3.11+ `deepstack.frame_limit()` uses the stack budget alone (~419k frames): **about 104,000 Quill calls**, with runaway recursion peaking at ~220 MB, less than 3.9 needs at its cap. 3.9/3.10 keep the cap. Verified on 3.9, 3.10, 3.11, 3.12 and 3.13, on both engines.
 
 **Tests:** `tests/test_deepstack.py` covers return values, exception propagation, limit restoration, nested calls and deeply nested source. Recursion tests now go to 20,000 deep, including mutual recursion, on both engines.
 

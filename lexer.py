@@ -170,6 +170,7 @@ class Lexer:
 
     def add(self, type_, value, line, col):
         self.tokens.append(Token(type_, value, line, col))
+        self.end = (self.line, self.col)    # just past this token
 
     # --- main loop -----------------------------------------------------
 
@@ -223,7 +224,11 @@ class Lexer:
                 self.advance()      # skip it and keep going
                 self.error(f"Unexpected character {char!r}", line, col)
 
-        self.add(TokenType.EOF, None, self.line, self.col)
+        # EOF sits just after the last real token, not after trailing blank
+        # lines or comments, so "found end of file" errors point at the line
+        # where the missing piece belongs (and can show it).
+        line, col = self.end if self.tokens else (1, 1)
+        self.add(TokenType.EOF, None, line, col)
 
     # --- token readers -------------------------------------------------
 

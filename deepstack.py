@@ -23,13 +23,24 @@ C stack (about 4 Python frames at ~700 bytes each). The limit is the smaller
 of MAX_FRAMES and stack_size / BYTES_PER_FRAME (2.5 KB, ~3x what a frame
 needs), so Python always gives up well before the stack runs out.
 
-MAX_FRAMES = 200,000 is about 50,000 nested Quill calls (the main thread
-managed ~2,450). It is capped, not as big as 1 GB allows, because runaway
-recursion fills the whole allowance before failing, and each frame also
-costs heap memory: 200k frames peak around 300 MB, while ~420k would be
-~650 MB just to report a bug. The 1 GB is virtual address space. The OS
-only commits pages the stack actually touches, so a shallow program uses
-no extra memory.
+The cap depends on the Python version (frame_limit):
+
+  * Python 3.9/3.10: MAX_FRAMES = 200,000, about 50,000 nested Quill calls
+    (the main thread managed ~2,450). That's less than 1 GB allows because
+    runaway recursion fills the whole allowance before failing, and each
+    frame also costs heap memory: 200k frames peak around 300 MB, while
+    ~420k would be ~650 MB just to report a bug.
+  * Python 3.11+: no extra cap, just the stack budget (1 GB / 2.5 KB =
+    ~419k frames, about 104,000 Quill calls). Since 3.11, a Python-to-Python
+    call no longer uses the C stack and frames are far smaller, so even a
+    runaway recursion to the full budget peaks around 220 MB, still less
+    than 3.9 needs at its cap. Measured on 3.11, 3.12 and 3.13: a clean
+    "Stack overflow" every time, never a crash. The 2.5 KB/frame budget is
+    kept even though modern Python needs far less, so the safety margin
+    only grows.
+
+The 1 GB is virtual address space. The OS only commits pages the stack
+actually touches, so a shallow program uses no extra memory.
 """
 
 import ctypes
@@ -38,7 +49,16 @@ import threading
 
 STACK_SIZES = (1024 << 20, 256 << 20, 64 << 20)   # try 1 GB, then smaller
 BYTES_PER_FRAME = 2560                             # ~3x the measured cost
-MAX_FRAMES = 200_000                               # ~50,000 Quill calls
+MAX_FRAMES = 200_000                               # ~50,000 Quill calls (3.9/3.10)
+
+# Python 3.11+ frames are cheap enough that the stack budget alone is the cap.
+CHEAP_FRAMES = sys.version_info >= (3, 11)
+
+
+def frame_limit(stack_size, cheap_frames=CHEAP_FRAMES):
+    """The recursion limit to use on a thread with `stack_size` bytes of stack."""
+    budget = stack_size // BYTES_PER_FRAME     # always stop before the stack runs out
+    return budget if cheap_frames else min(MAX_FRAMES, budget)
 
 _state = threading.local()      # .deep is True on threads run_deep created
 
@@ -83,7 +103,7 @@ def _start(worker):
         for size in STACK_SIZES:
             try:
                 threading.stack_size(size)
-                limit = min(MAX_FRAMES, size // BYTES_PER_FRAME)
+                limit = frame_limit(size)
                 thread = threading.Thread(target=worker, args=(limit,),
                                           daemon=True, name="quill")
                 thread.start()

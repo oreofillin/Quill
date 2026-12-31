@@ -9,6 +9,8 @@ Add --tree to use the reference tree-walking interpreter instead of the
 default closure compiler (useful for comparing the two engines).
 """
 
+import atexit
+import os
 import sys
 
 from compiler import CompiledInterpreter
@@ -16,7 +18,7 @@ from deepstack import run_deep
 from errors import QuillError
 from interpreter import Interpreter, QuillRuntimeError, stringify
 from lexer import TokenType, tokenize
-from parser import ParseError, Parser
+from quill_parser import ParseError, Parser
 
 # Exit codes, following the BSD sysexits convention.
 EX_USAGE, EX_DATAERR, EX_SOFTWARE, EX_NOINPUT = 64, 65, 70, 66
@@ -37,6 +39,11 @@ def run_file(path, engine):
     except OSError as e:
         print(f"quill: can't open '{path}': {e.strerror}", file=sys.stderr)
         return EX_NOINPUT
+    except UnicodeDecodeError as e:
+        line = e.object[:e.start].count(b"\n") + 1
+        print(f"quill: can't read '{path}': it isn't UTF-8 text "
+              f"(byte 0x{e.object[e.start]:02x} on line {line})", file=sys.stderr)
+        return EX_DATAERR
 
     try:
         run_source(source, engine())
@@ -62,8 +69,38 @@ def needs_more_input(source):
     return False
 
 
+HISTORY_FILE = os.path.join(os.path.expanduser("~"), ".quill_history")
+HISTORY_LENGTH = 1000
+
+
+def enable_line_editing():
+    """Arrow keys, Ctrl-R search and history that persists across sessions.
+
+    Importing `readline` is all `input()` needs to get line editing. It
+    isn't available everywhere (e.g. Windows), and history is a nicety, so
+    any failure just means a plain prompt."""
+    try:
+        import readline
+    except ImportError:
+        return
+    try:
+        readline.read_history_file(HISTORY_FILE)
+    except OSError:                 # first run, or unreadable: start empty
+        pass
+    readline.set_history_length(HISTORY_LENGTH)
+
+    def save():
+        try:
+            readline.write_history_file(HISTORY_FILE)
+        except OSError:
+            pass
+    atexit.register(save)
+
+
 def repl(engine):
     print("Quill REPL. Type 'exit' or press Ctrl-D to quit.")
+    if sys.stdin.isatty():
+        enable_line_editing()
     interpreter = engine(repl=True)
     while True:
         try:
@@ -97,14 +134,31 @@ def repl(engine):
             print("\nInterrupted")
 
 
+USAGE = "Usage: python3 quill.py [--tree] [script.quill]"
+HELP = f"""{USAGE}
+
+Run a Quill program, or start the interactive REPL if no file is given.
+
+Options:
+  --tree      use the reference tree-walking interpreter
+              (default: the faster closure compiler)
+  -h, --help  show this help and exit
+
+Exit codes: 0 ok, 65 syntax/name error, 70 runtime error,
+            66 can't open file, 64 bad arguments, 130 interrupted"""
+
+
 def main(argv):
     args = argv[1:]
+    if "-h" in args or "--help" in args:
+        print(HELP)
+        return 0
     engine = CompiledInterpreter
     if "--tree" in args:
         args.remove("--tree")
         engine = Interpreter
     if len(args) > 1 or any(a.startswith("-") for a in args):
-        print("Usage: python3 quill.py [--tree] [script.quill]", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return EX_USAGE
     if args:
         return run_file(args[0], engine)

@@ -1,0 +1,38 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    # Every version here is verified locally too, including deepstack.py's
+    # limits (see the README's "Python versions" section).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Tests (compiled engine)
+        run: python -m unittest discover -s tests -t .
+
+      - name: Tests (tree-walking engine)
+        run: python -m unittest discover -s tests -t .
+        env:
+          QUILL_ENGINE: tree
+
+      - name: Examples run
+        run: |
+          for f in examples/*.quill; do
+            echo "== $f"
+            python quill.py "$f" > /dev/null
+          done

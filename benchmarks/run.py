@@ -26,7 +26,7 @@ sys.path.insert(0, ROOT)
 from compiler import CompiledInterpreter      # noqa: E402
 from interpreter import Interpreter          # noqa: E402
 from lexer import tokenize           # noqa: E402
-from parser import Parser            # noqa: E402
+from quill_parser import Parser            # noqa: E402
 
 REPEAT = 3
 BASELINE = os.path.join(HERE, "baseline.json")

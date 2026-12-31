@@ -14,7 +14,7 @@ import unittest
 from compiler import CompiledInterpreter
 from errors import QuillError
 from interpreter import Interpreter as TreeWalkInterpreter
-from parser import parse
+from quill_parser import parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
