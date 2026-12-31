@@ -14,6 +14,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        # Python 3.9 is end-of-life (Oct 2025) and was never built for
+        # Ubuntu 26.04 (today's ubuntu-latest), so it runs on 24.04 instead.
+        # setup-python's builds per OS: actions/python-versions,
+        # versions-manifest.json.
+        exclude:
+          - { os: ubuntu-latest, python: "3.9" }
+        include:
+          - { os: ubuntu-24.04, python: "3.9" }
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
 
     steps:

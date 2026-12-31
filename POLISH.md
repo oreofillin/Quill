@@ -30,6 +30,7 @@ Small rough edges: things that work but feel unfinished, like a confusing messag
 | [P-09](#p-09-only-tested-on-python-39) | Only tested on Python 3.9 | Tooling | 2026-12-30 | 🟢 Fixed 2026-12-30 |
 | [P-10](#p-10-an-empty-quill_engine-breaks-the-test-run) | An empty `QUILL_ENGINE` breaks the test run | Tests | 2026-12-30 | 🟢 Fixed 2026-12-30 |
 | [P-11](#p-11-recursion-cap-leaves-311-headroom-unused) | Recursion cap leaves 3.11+ headroom unused | Performance | 2026-12-30 | 🟢 Fixed 2026-12-30 |
+| [P-12](#p-12-ci-python-39-job-fails-on-ubuntu-latest) | CI: Python 3.9 job fails on `ubuntu-latest` | Tooling | 2026-12-30 | 🟢 Fixed 2026-12-30 (confirm on next push) |
 
 ---
 
@@ -40,6 +41,16 @@ Nothing open.
 ---
 
 ## Fixed
+
+### P-12 CI: Python 3.9 job fails on `ubuntu-latest`
+
+**Fixed:** 2026-12-30 (confirm on the next CI run) · **Found:** 2026-12-30, on the first CI run (commit `1c17c96`)
+
+9 of 10 CI jobs passed. `ubuntu-latest / Python 3.9` failed in `setup-python`, before any Quill code ran: *"The version '3.9' with architecture 'x64' was not found for Ubuntu 26.04."* `ubuntu-latest` now means Ubuntu 26.04, and Python 3.9 went end-of-life in October 2025, before that release, so no 3.9 build exists for it. The pre-push check of [actions/python-versions](https://github.com/actions/python-versions)' `versions-manifest.json` looked at OS and CPU but not the OS *release*. That's the lesson: `-latest` runner labels move.
+
+**Fix:** the workflow excludes `ubuntu-latest + 3.9` and adds `ubuntu-24.04 + 3.9` (3.9.25 is built for 24.04). All other jobs stay on `-latest`.
+
+**Watch for:** 3.9 is end-of-life, so its runners will keep thinning out (macOS arm64 already stops at 3.9.13). When 24.04 runners retire, or the macOS 3.9 job breaks the same way, the natural fix is to make 3.10 Quill's minimum version, and that should be a deliberate decision recorded here.
 
 ### P-11 Recursion cap leaves 3.11+ headroom unused
 
