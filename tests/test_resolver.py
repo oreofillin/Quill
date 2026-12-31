@@ -66,6 +66,31 @@ class StaticErrorTests(unittest.TestCase):
         self.assert_static_error("try { } catch e { let e = 2 }", "'e' is already declared")
         self.assert_static_error("throw nope", "Undefined variable 'nope'")
 
+    def test_reports_every_name_error_in_source_order(self):
+        src = """let total = 0
+fn average(xs) {
+    for x in xs { totl = totl + x }
+    return totl / len(xs)
+}
+print(avrage([1, 2]))
+fn f() { let a = 1
+ let a = 2 }
+print(later)
+let later = 1"""
+        with self.assertRaises(ResolveError) as ctx:
+            run(src)
+        errors = ctx.exception.errors
+        self.assertEqual([(e.line, e.col) for e in errors], [(3, 19), (6, 7), (8, 6), (9, 7)])
+        # A misspelled name used three times is reported once, at its first use.
+        self.assertEqual(sum("'totl'" in e.message for e in errors), 1)
+        self.assertTrue(ctx.exception.pretty(src).endswith("Found 4 name errors."))
+
+    def test_nothing_runs_when_any_name_is_wrong(self):
+        printed = []
+        with self.assertRaises(ResolveError):
+            Interpreter(output=printed.append).run(parse('print("side effect")\nprint(a)\nprint(b)'))
+        self.assertEqual(printed, [])
+
     def test_duplicate_local_declaration(self):
         self.assert_static_error("fn f() { let a = 1\n let a = 2 }",
                                  "'a' is already declared in this scope")

@@ -23,7 +23,7 @@ The scopes here must mirror the interpreter's Environments exactly:
 
 import difflib
 
-from errors import QuillError
+from errors import MAX_ERRORS, ErrorListMixin, QuillError, group
 import nodes as N
 
 
@@ -32,6 +32,15 @@ class ResolveError(QuillError):
 
     def __init__(self, message, token):
         super().__init__(message, token.line, token.col)
+        self.name = token.value
+
+
+class ResolveErrors(ErrorListMixin, ResolveError):
+    """Several name errors at once (see errors.group)."""
+
+    def __init__(self, errors):
+        QuillError.__init__(self, errors[0].message, errors[0].line, errors[0].col)
+        self.init_list(errors)
 
 
 class Scope:
@@ -64,6 +73,8 @@ class Resolver:
         self.globals = {name: True for name in existing_globals}
         self.global_pending = set()
         self.lenient_globals = lenient_globals
+        self.errors = []                 # every name error found
+        self.undefined_reported = set()  # report each unknown name once
 
     # ------------------------------------------------------------ entry point
 
@@ -71,6 +82,17 @@ class Resolver:
         self.global_pending = declared_names(statements) - set(self.globals)
         for stmt in statements:
             self.resolve(stmt)
+        if self.errors:
+            self.errors.sort(key=lambda e: (e.line, e.col))     # source order
+            raise group(self.errors[:MAX_ERRORS], ResolveErrors)
+
+    def report(self, error):
+        """Record a name error and keep resolving, so all are reported at once."""
+        if error.message.startswith("Undefined variable"):
+            if error.name in self.undefined_reported:
+                return          # a typo used 5 times is one mistake, not 5
+            self.undefined_reported.add(error.name)
+        self.errors.append(error)
 
     # -------------------------------------------------------------- dispatch
 
@@ -112,7 +134,7 @@ class Resolver:
 
         scope = self.scopes[-1]
         if name in scope.defined:
-            raise ResolveError(f"'{name}' is already declared in this scope", stmt.name)
+            self.report(ResolveError(f"'{name}' is already declared in this scope", stmt.name))
         scope.pending.discard(name)
         scope.defined[name] = False
         self.resolve(stmt.value)
@@ -128,7 +150,7 @@ class Resolver:
         else:
             scope = self.scopes[-1]
             if name in scope.defined:
-                raise ResolveError(f"'{name}' is already declared in this scope", stmt.name)
+                self.report(ResolveError(f"'{name}' is already declared in this scope", stmt.name))
             scope.pending.discard(name)
             scope.defined[name] = True
 
@@ -194,11 +216,22 @@ class Resolver:
         pass
 
     def visit_Variable(self, expr):
-        expr.depth = self.lookup(expr.name)
+        expr.depth = self.checked_lookup(expr.name)
 
     def visit_Assign(self, expr):
+        # Target first, so a misspelled `totl = totl + x` is reported at the
+        # leftmost `totl`. (Order doesn't affect scoping for an assignment.)
+        expr.depth = self.checked_lookup(expr.name, assigning=True)
         self.resolve(expr.value)
-        expr.depth = self.lookup(expr.name, assigning=True)
+
+    def checked_lookup(self, token, assigning=False):
+        # A bad name is recorded, not fatal: the program won't run anyway,
+        # and the rest of it can still be checked.
+        try:
+            return self.lookup(token, assigning)
+        except ResolveError as error:
+            self.report(error)
+            return None
 
     def visit_Unary(self, expr):
         self.resolve(expr.operand)

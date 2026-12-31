@@ -24,3 +24,29 @@ class QuillError(Exception):
             out += f"\n  {gutter} | {lines[self.line - 1]}"
             out += f"\n  {' ' * len(gutter)} | {' ' * (self.col - 1)}^"
         return out
+
+
+MAX_ERRORS = 20     # stop collecting after this many; the rest are usually noise
+
+
+def group(errors, group_cls):
+    """The exception to raise for a list of errors from one stage.
+
+    One error: raise it as-is, so single mistakes behave exactly as before.
+    Several: `group_cls` (a subclass of the stage's error type, so
+    `except ParseError` still catches it) carries them all. Its message and
+    position are the first error's."""
+    if len(errors) == 1:
+        return errors[0]
+    return group_cls(errors)
+
+
+class ErrorListMixin:
+    """For the multi-error subclasses: print every error, then a count."""
+
+    def init_list(self, errors):
+        self.errors = list(errors)
+
+    def pretty(self, source):
+        body = "\n\n".join(e.pretty(source) for e in self.errors)
+        return f"{body}\n\nFound {len(self.errors)} {self.errors[0].kind.lower()}s."

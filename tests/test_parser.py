@@ -206,40 +206,44 @@ class TryCatchParseTests(unittest.TestCase):
                          "(fn f () {(try {(return 1)} catch e {(return 2)})})")
 
 
+# Programs with exactly ONE mistake, and the error each must report.
+ERROR_CASES = [
+    ("let = 5", "Expected a variable name after 'let'"),
+    ("let x 5", "Expected '=' after 'let x'"),
+    ("1 +", "Expected an expression, but found end of file"),
+    ("(1 + 2", "Expected ')' to close '('"),
+    ("5 = x", "Can't assign to this"),
+    ("f(1, 2", "Expected ')' after arguments"),
+    ("fn f(a, a) {}", "Duplicate parameter 'a'"),
+    ("if x\nprint(1)", "Expected '{' to start a block"),
+    ("while x {\n  y\n", "close the block opened at line 1"),
+    ("break", "Can't use 'break' outside a loop"),
+    ("if x { continue }", "Can't use 'continue' outside a loop"),
+    ("while x { fn f() { break } }", "Can't use 'break' outside a loop"),
+    ("for 1 in xs { }", "Expected a loop variable name after 'for'"),
+    ("for x xs { }", "Expected 'in' after 'for x'"),
+    ('let m = {"a" 1}', "Expected ':' after map key"),
+    ('let m = {"a": 1', "Expected '}' to close the map"),
+    # On the main thread's small default limit; a clean error, not a traceback.
+    ("(" * 1000 + "1" + ")" * 1000, "Too much nesting"),
+    ("fn 1", "Expected a function name or '(' after 'fn'"),
+    ("try { }", "Expected 'catch' after the 'try' block"),
+    ("try { } catch 5 { }", "Expected an error variable name or '{' after 'catch', but found 5"),
+    ("try { } catch e", "Expected '{' to start a block"),
+    ("try x", "Expected '{' to start a block"),
+    ("throw", "Expected an expression"),
+    ("catch e { }", "Expected an expression, but found 'catch'"),
+    ("while true { try { } catch e { fn f() { break } } }", "Can't use 'break' outside a loop"),
+    ("let f = fn(a, a) { }", "Duplicate parameter 'a'"),
+    ("let f = fn(x) { return x ", "close the block"),
+    # A lambda body is its own context, just like a named function's.
+    ("while true { let f = fn() { break } }", "Can't use 'break' outside a loop"),
+]
+
+
 class ErrorTests(unittest.TestCase):
     def test_errors(self):
-        cases = [
-            ("let = 5", "Expected a variable name after 'let'"),
-            ("let x 5", "Expected '=' after 'let x'"),
-            ("1 +", "Expected an expression, but found end of file"),
-            ("(1 + 2", "Expected ')' to close '('"),
-            ("5 = x", "Can't assign to this"),
-            ("f(1, 2", "Expected ')' after arguments"),
-            ("fn f(a, a) {}", "Duplicate parameter 'a'"),
-            ("if x\nprint(1)", "Expected '{' to start a block"),
-            ("while x {\n  y\n", "close the block opened at line 1"),
-            ("break", "Can't use 'break' outside a loop"),
-            ("if x { continue }", "Can't use 'continue' outside a loop"),
-            ("while x { fn f() { break } }", "Can't use 'break' outside a loop"),
-            ("for 1 in xs { }", "Expected a loop variable name after 'for'"),
-            ("for x xs { }", "Expected 'in' after 'for x'"),
-            ('let m = {"a" 1}', "Expected ':' after map key"),
-            ('let m = {"a": 1', "Expected '}' to close the map"),
-            # On the main thread's small default limit; a clean error, not a traceback.
-            ("(" * 1000 + "1" + ")" * 1000, "Too much nesting"),
-            ("fn 1", "Expected a function name or '(' after 'fn'"),
-            ("try { }", "Expected 'catch' after the 'try' block"),
-            ("try { } catch 5 { }", "Expected an error variable name or '{' after 'catch', but found 5"),
-            ("try { } catch e", "Expected '{' to start a block"),
-            ("try x", "Expected '{' to start a block"),
-            ("throw", "Expected an expression"),
-            ("catch e { }", "Expected an expression, but found 'catch'"),
-            ("while true { try { } catch e { fn f() { break } } }", "Can't use 'break' outside a loop"),
-            ("let f = fn(a, a) { }", "Duplicate parameter 'a'"),
-            ("let f = fn(x) { return x ", "close the block"),
-            # A lambda body is its own context, just like a named function's.
-            ("while true { let f = fn() { break } }", "Can't use 'break' outside a loop"),
-        ]
+        cases = ERROR_CASES
         for src, msg in cases:
             with self.subTest(src=src), self.assertRaises(ParseError) as ctx:
                 parse(src)
@@ -249,6 +253,94 @@ class ErrorTests(unittest.TestCase):
         with self.assertRaises(ParseError) as ctx:
             parse("let x = 1\nlet y = )")
         self.assertIn("[line 2, col 9]", str(ctx.exception))
+
+
+def all_errors(src):
+    """Every syntax error parsing `src` reports (empty list if it parses)."""
+    try:
+        parse(src)
+    except ParseError as e:
+        return getattr(e, "errors", [e])
+    return []
+
+
+class RecoveryTests(unittest.TestCase):
+    """Panic-mode recovery: report every syntax error, but no bogus ones."""
+
+    def test_one_mistake_gives_exactly_one_error(self):
+        # The cascade check: recovery must not invent follow-on errors.
+        for src, msg in ERROR_CASES:
+            with self.subTest(src=src):
+                errors = all_errors(src)
+                self.assertEqual(len(errors), 1, [e.message for e in errors])
+
+    def test_reports_every_error(self):
+        src = """let x =
+fn add(a, b {
+    return a + b
+}
+let y = 5
+if y > 3 print("big") {
+    print("inside")
+}
+let z = (1 + 2
+print(z)
+while true {
+    let = 4
+    print("loop")
+}"""
+        errors = all_errors(src)
+        self.assertEqual([(e.line, e.col) for e in errors],
+                         [(2, 1), (2, 13), (6, 10), (10, 1), (12, 9)])
+        self.assertIn("found the function definition 'fn add'", errors[0].message)
+
+    def test_shapes_that_could_cascade(self):
+        cases = {
+            # A map spanning lines: its `}` closes the map, not a block.
+            'let m = {\n  "a" 1,\n  "b": 2\n}\nlet = 2': [2, 5],
+            # An error inside a lambda body; parsing continues after it.
+            "let xs = map([1], fn(x) {\n  return x +\n})\nprint(xs)\nlet = 1": [3, 5],
+            # A broken `if` is skipped with its whole block.
+            'if y print("big") {\n  let = 1\n}\nlet = 2': [1, 4],
+            "let a = 1\n}\nlet = 3": [2, 3],                    # stray `}`
+            "let = 1 let = 2": [1, 1],                             # same line
+            "fn outer() {\n  fn inner() { let = 1 }\n  return 1 +\n}\nlet z": [2, 4, 5],
+            ") ) ) let a = 1": [1],                                # garbage skipped once
+            "fn f() {\n  if true {\n    while true {\n": [4],     # nested unclosed: one report
+            "print(1, 2\nlet x = 3\nlet y =": [2, 3],             # missing `)` then keyword
+        }
+        for src, lines in cases.items():
+            with self.subTest(src=src):
+                self.assertEqual([e.line for e in all_errors(src)], lines)
+
+    def test_speculative_parse_does_not_leak_errors(self):
+        # `{` at statement start is parsed speculatively (map or block?).
+        # Errors found while guessing must not be reported twice.
+        self.assertEqual(len(all_errors("{ fn() { let = 1 }() }")), 1)
+
+    def test_valid_programs_still_parse(self):
+        self.assertEqual(all_errors('let x = {"a": 1}\nif x { print(x) }\nfn f() { return fn(y) { return y } }'), [])
+
+    def test_error_limit(self):
+        self.assertEqual(len(all_errors("let = 1\n" * 50)), 20)
+
+    def test_multiple_errors_exception(self):
+        from parser import ParseErrors
+        src = "let = 1\nlet = 2"
+        with self.assertRaises(ParseErrors) as ctx:
+            parse(src)
+        e = ctx.exception
+        self.assertIsInstance(e, ParseError)               # old `except ParseError` still works
+        self.assertEqual((e.line, e.message), (1, e.errors[0].message))
+        text = e.pretty(src)
+        self.assertIn("line 1, col 5", text)
+        self.assertIn("line 2, col 5", text)
+        self.assertTrue(text.endswith("Found 2 syntax errors."))
+
+    def test_single_error_is_a_plain_parse_error(self):
+        with self.assertRaises(ParseError) as ctx:
+            parse("let = 1")
+        self.assertIs(type(ctx.exception), ParseError)
 
 
 if __name__ == "__main__":

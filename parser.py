@@ -36,7 +36,7 @@ Quill has no semicolons. To keep that unambiguous, a call "(" or index "["
 must start on the same line as the thing being called/indexed.
 """
 
-from errors import QuillError
+from errors import MAX_ERRORS, ErrorListMixin, QuillError, group
 from lexer import TokenType as T, tokenize
 import nodes as N
 
@@ -47,6 +47,25 @@ class ParseError(QuillError):
     def __init__(self, message, token):
         super().__init__(message, token.line, token.col)
         self.token = token
+
+
+class ParseErrors(ErrorListMixin, ParseError):
+    """Several syntax errors from one parse (see errors.group). Still a
+    ParseError, so existing `except ParseError` code keeps working."""
+
+    def __init__(self, errors):
+        super().__init__(errors[0].message, errors[0].token)
+        self.init_list(errors)
+
+
+class _TooManyErrors(Exception):
+    """Internal: stop parsing once MAX_ERRORS have been recorded."""
+
+
+# Where a new statement can start: after an error, the parser skips ahead to
+# one of these (or to the first token on a new line) and carries on.
+STATEMENT_STARTS = {T.LET, T.FN, T.IF, T.WHILE, T.FOR, T.RETURN, T.BREAK,
+                    T.CONTINUE, T.TRY, T.THROW}
 
 
 # Human-friendly names for tokens in error messages.
@@ -72,6 +91,7 @@ class Parser:
         self.pos = 0
         self.fn_depth = 0     # how many `fn` bodies we're inside (for `return` checks)
         self.loop_depth = 0   # how many loops we're inside (for `break`/`continue`)
+        self.errors = []      # every syntax error found (panic-mode recovery)
 
     # ------------------------------------------------------------ helpers
     # Same peek/advance pattern as the lexer, but over tokens, not chars.
@@ -119,16 +139,84 @@ class Parser:
     # ---------------------------------------------------------- statements
 
     def parse(self):
+        """Parse the whole program, reporting ALL syntax errors at once.
+
+        Panic-mode recovery: when a statement fails, record the error, skip
+        to a likely statement start, and keep going. If anything failed,
+        raise at the end (one ParseError, or ParseErrors for several), so a
+        broken program never runs."""
         statements = []
         try:
             while not self.at_end():
-                statements.append(self.statement())
+                stmt = self.statement_or_recover()
+                if stmt is not None:
+                    statements.append(stmt)
+        except _TooManyErrors:
+            pass
         except RecursionError:
             # Each nesting level ( [ { is several recursive calls; absurdly
             # deep nesting would otherwise crash with a Python traceback.
-            raise ParseError("Too much nesting: expression or block is nested too deeply",
-                             self.peek()) from None
+            self.errors.append(ParseError(
+                "Too much nesting: expression or block is nested too deeply", self.peek()))
+        if self.errors:
+            raise group(self.errors, ParseErrors)
         return statements
+
+    # ------------------------------------------------------ error recovery
+
+    def statement_or_recover(self):
+        """One statement, or None if it had a syntax error (recorded)."""
+        start = self.pos
+        try:
+            return self.statement()
+        except ParseError as error:
+            self.record(error)
+            self.synchronize(start)
+            if self.pos == start and not self.at_end():
+                self.advance()      # always make progress, or we'd loop forever
+            return None
+
+    def record(self, error):
+        # Recovery can rediscover the same problem from an outer level (e.g.
+        # three nested unclosed blocks all fail at end of file). One report
+        # per position is enough.
+        if self.errors and (self.errors[-1].line, self.errors[-1].col) == (error.line, error.col):
+            return
+        self.errors.append(error)
+        if len(self.errors) >= MAX_ERRORS:
+            raise _TooManyErrors()
+
+    def synchronize(self, start):
+        """Skip tokens up to a likely statement start, without cascading.
+
+        Stops before: a statement keyword, the first token on a new line
+        (Quill code is line-oriented, with no semicolons), or a `}` that
+        closes the block we're in. A `{` met while skipping is skipped
+        *with its whole block*, so a broken `if x y { ... }` doesn't leave a
+        stray body and `}` behind to cause bogus follow-on errors.
+
+        Braces the failed statement already opened count too: in
+        `let m = {"a" 1}` the error is at `1`, after the map's `{`, so the
+        `}` that follows closes the map, not the enclosing block."""
+        depth = 0
+        for tok in self.tokens[start:self.pos]:
+            if tok.type == T.LBRACE:
+                depth += 1
+            elif tok.type == T.RBRACE:
+                depth -= 1
+        depth = max(depth, 0)
+        while not self.at_end():
+            tok = self.peek()
+            if depth == 0:
+                if tok.type == T.RBRACE:
+                    return              # leave it for the enclosing block
+                if tok.type in STATEMENT_STARTS or tok.line > self.previous().line:
+                    return
+            if tok.type == T.LBRACE:
+                depth += 1
+            elif tok.type == T.RBRACE:
+                depth -= 1
+            self.advance()
 
     def statement(self):
         if self.match(T.LET):
@@ -161,7 +249,7 @@ class Parser:
         literal like `{"a": 1}`. Speculatively parse one expression after the
         `{` and see if a `:` follows, then rewind. (A block can never contain
         `expr :`, so this is unambiguous.)"""
-        saved = self.pos
+        saved, saved_errors = self.pos, len(self.errors)
         try:
             self.advance()  # "{"
             if self.check(T.RBRACE):
@@ -172,6 +260,9 @@ class Parser:
             return False
         finally:
             self.pos = saved
+            # Errors found while *guessing* aren't real; the actual parse
+            # will find (and report) them again.
+            del self.errors[saved_errors:]
 
     def let_statement(self):
         name = self.expect(T.IDENT, "Expected a variable name after 'let'")
@@ -287,7 +378,11 @@ class Parser:
                     f"Expected '}}' to close the block opened at line {opener.line}",
                     self.peek(),
                 )
-            statements.append(self.statement())
+            # Recover inside blocks too, so one typo in a function doesn't
+            # hide errors in the rest of it.
+            stmt = self.statement_or_recover()
+            if stmt is not None:
+                statements.append(stmt)
         self.advance()  # the "}"
         return N.Block(statements)
 
@@ -408,6 +503,12 @@ class Parser:
             return N.ListLiteral(tok, items)
         if self.match(T.LBRACE):
             return self.map_literal(tok)
+        if self.check(T.FN) and self.check_next(T.IDENT):
+            # A named definition where a value belongs, typically from a
+            # missing value on the line above:  let x =  <newline>  fn add(...)
+            raise ParseError(
+                f"Expected an expression, but found the function definition "
+                f"'fn {self.tokens[self.pos + 1].value}'", tok)
         if self.match(T.FN):
             return self.lambda_expression(tok)
 

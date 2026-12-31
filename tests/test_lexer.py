@@ -56,6 +56,24 @@ class LexerTests(unittest.TestCase):
                 tokenize(src)
             self.assertIn(msg, str(ctx.exception))
 
+    def test_reports_every_bad_character(self):
+        with self.assertRaises(LexError) as ctx:
+            tokenize('let a = 1 @ 2\nlet b = "x\\q" $ 3\nlet c = !d')
+        self.assertEqual([(e.line, e.col) for e in ctx.exception.errors],
+                         [(1, 11), (2, 11), (2, 15), (3, 9)])
+
+    def test_unterminated_string_stops_scanning(self):
+        # Everything after an unclosed quote is garbled, so stop there.
+        with self.assertRaises(LexError) as ctx:
+            tokenize('a @ b\nlet s = "open @ $')
+        self.assertEqual([e.message for e in ctx.exception.errors],
+                         ["Unexpected character '@'", "Unterminated string"])
+
+    def test_single_error_is_a_plain_lex_error(self):
+        with self.assertRaises(LexError) as ctx:
+            tokenize("a @ b")
+        self.assertIs(type(ctx.exception), LexError)
+
 
 if __name__ == "__main__":
     unittest.main()

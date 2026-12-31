@@ -10,7 +10,7 @@ sense -- that's the parser's job.
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from errors import QuillError
+from errors import MAX_ERRORS, ErrorListMixin, QuillError, group
 
 
 class TokenType(Enum):
@@ -131,6 +131,14 @@ class LexError(QuillError):
     kind = "Syntax error"
 
 
+class LexErrors(ErrorListMixin, LexError):
+    """Several lexer errors at once (see errors.group)."""
+
+    def __init__(self, errors):
+        super().__init__(errors[0].message, errors[0].line, errors[0].col)
+        self.init_list(errors)
+
+
 class Lexer:
     def __init__(self, source):
         self.source = source
@@ -166,6 +174,23 @@ class Lexer:
     # --- main loop -----------------------------------------------------
 
     def tokenize(self):
+        """Tokens for the whole source. Bad characters are recorded and skipped
+        so every one is reported in a single run. An unterminated string
+        stops the scan, since everything after it would be garbled."""
+        self.errors = []
+        try:
+            self.scan()
+        except LexError as fatal:
+            self.errors.append(fatal)
+        if self.errors:
+            raise group(self.errors[:MAX_ERRORS], LexErrors)
+        return self.tokens
+
+    def error(self, message, line, col):
+        """Record a recoverable error and keep scanning."""
+        self.errors.append(LexError(message, line, col))
+
+    def scan(self):
         while not self.at_end():
             # Remember where this token *starts*, for error messages.
             line, col = self.line, self.col
@@ -193,12 +218,12 @@ class Lexer:
                 elif alone is not None:
                     self.add(alone, None, line, col)
                 else:
-                    raise LexError("Unexpected '!'. Did you mean 'not' or '!='?", line, col)
+                    self.error("Unexpected '!'. Did you mean 'not' or '!='?", line, col)
             else:
-                raise LexError(f"Unexpected character {char!r}", line, col)
+                self.advance()      # skip it and keep going
+                self.error(f"Unexpected character {char!r}", line, col)
 
         self.add(TokenType.EOF, None, self.line, self.col)
-        return self.tokens
 
     # --- token readers -------------------------------------------------
 
@@ -242,8 +267,8 @@ class Lexer:
                     raise LexError("Unterminated string", line, col)
                 esc = self.advance()
                 if esc not in escapes:
-                    raise LexError(f"Unknown escape '\\{esc}'", self.line, self.col - 2)
-                char = escapes[esc]
+                    self.error(f"Unknown escape '\\{esc}'", self.line, self.col - 2)
+                char = escapes.get(esc, esc)
             bucket += char
         self.advance()  # closing quote
         self.add(TokenType.STRING, bucket, line, col)

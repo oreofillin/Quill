@@ -36,7 +36,7 @@ Requires Python 3.9+. Nothing to install.
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
 python3 quill.py --tree examples/fib.quill    # same, on the reference tree-walker
-python3 -m unittest discover -s tests -t .   # run the 171 tests
+python3 -m unittest discover -s tests -t .   # run the 189 tests
 python3 benchmarks/run.py                    # benchmarks vs. baseline
 ```
 
@@ -105,13 +105,27 @@ print(join(map(sort(words, len), upper), " "))   # THE FOX QUICK BROWN
 
 ### Error messages
 
-Every error points to the exact line and column. Name mistakes are caught **before the program runs**, even inside functions that are never called:
+Every error points to the exact line and column. Name mistakes are caught **before the program runs**, even inside functions that are never called. **Every** mistake is reported in one run, not just the first:
 
 ```
 Name error at line 6, col 27: Undefined variable 'totl'. Did you mean 'total'?
   6 |     print("Total: " + str(totl))
     |                           ^
 ```
+
+```
+Syntax error at line 2, col 13: Expected ')' after parameters, but found '{'
+  2 | fn add(a, b {
+    |             ^
+
+Syntax error at line 6, col 10: Expected '{' to start a block, but found 'print'
+  6 | if y > 3 print("big") {
+    |          ^
+
+Found 2 syntax errors.
+```
+
+The parser uses **panic-mode recovery**: after an error it skips to the next statement (a keyword or a new line), skipping any `{ … }` block it passes whole, so one mistake never causes a cascade of bogus follow-on errors. The resolver keeps going too, and reports a misspelled name once, not at every use.
 
 ```
 Runtime error at line 2, col 14: Can't add string and number. Use str() to convert
@@ -262,7 +276,7 @@ Each step was profile-driven (`cProfile`), and the benchmark runner fails if any
 
 ## Tests
 
-171 tests cover each stage: error handling (including recovering from stack overflow), the standard library (including callbacks into Quill code on both engines), anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+189 tests cover each stage: error recovery (every single-mistake program must give *exactly one* error, so recovery can't invent cascades), the command line end to end, error handling (including recovering from stack overflow), the standard library (including callbacks into Quill code on both engines), anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
 
 The suite runs against **either engine**, and both must pass:
 
@@ -275,7 +289,7 @@ On top of that, a **differential test** ([`tests/test_engines.py`](tests/test_en
 
 ## Known limitations
 
-Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: reporting every syntax error at once** (panic-mode error recovery).
+Quill's known limitations, including speed, recursion depth and the size of the standard library, are tracked in **[LIMITATIONS.md](LIMITATIONS.md)** with baseline measurements, options and status. **Next up: modules** (`import "other.quill"`).
 
 ## Roadmap
 
@@ -294,6 +308,7 @@ Quill's known limitations, including speed, recursion depth and the size of the 
 - [x] Deep recursion: about 50,000 nested calls (was about 2,450)
 - [x] Anonymous functions: `fn(x) { return x * 2 }`, with name inference from `let`
 - [x] Error handling: `try` / `catch` / `throw`
+- [x] Every syntax and name error reported in one run (panic-mode recovery)
 - [ ] Browser playground
 - [ ] CI with GitHub Actions
 

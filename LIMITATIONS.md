@@ -2,7 +2,7 @@
 
 A running record of Quill's known limitations: what they are, how much they matter, and what's been done about them. Entries are never deleted. When one is fixed it moves to **Resolved** with the date and what changed.
 
-**Next up:** [Q-03 Only the first syntax error is reported](#q-03-only-the-first-syntax-error-is-reported) (proposed 2026-12-30, after Q-06: the core language is now complete, so error reporting is the most visible gap)
+**Next up:** [Q-07 No modules or imports](#q-07-no-modules-or-imports) (proposed 2026-12-30, after Q-03: the last language-level gap. Q-08–Q-10 are small polish items)
 
 | Status | Meaning |
 |---|---|
@@ -17,11 +17,11 @@ A running record of Quill's known limitations: what they are, how much they matt
 |---|---|---|---|---|
 | [Q-01](#q-01-speed) | Slower than production languages | Performance | Medium (was High) | 🔴 Open (**6.1× faster** than baseline) |
 | [Q-02](#q-02-recursion-depth-capped-around-2450) | Recursion depth capped around 2,450 | Performance | Medium | 🟢 Resolved 2026-12-22 (now ~50,000) |
-| [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🟡 Next |
+| [Q-03](#q-03-only-the-first-syntax-error-is-reported) | Only the first syntax error is reported | Errors | Medium | 🟢 Resolved 2026-12-30 |
 | [Q-04](#q-04-no-anonymous-functions) | No anonymous functions | Language | Medium | 🟢 Resolved 2026-12-22 |
 | [Q-05](#q-05-small-standard-library) | Small standard library | Built-ins | Medium | 🟢 Resolved 2026-12-24 (15 → 38 built-ins) |
 | [Q-06](#q-06-no-way-to-handle-runtime-errors) | No way to handle runtime errors | Language | Medium | 🟢 Resolved 2026-12-30 |
-| [Q-07](#q-07-no-modules-or-imports) | No modules or imports | Language | Low | 🔴 Open |
+| [Q-07](#q-07-no-modules-or-imports) | No modules or imports | Language | Low | 🟡 Next |
 | [Q-08](#q-08-repl-has-no-line-editing-or-history) | REPL has no line editing or history | Tooling | Low | 🔴 Open |
 | [Q-09](#q-09-error-caret-misaligns-on-tab-indented-lines) | Error caret misaligns on tab-indented lines | Errors | Low | 🔴 Open |
 | [Q-10](#q-10-parserpy-shares-a-name-with-an-old-stdlib-module) | `parser.py` shares a name with an old stdlib module | Code health | Low | 🔴 Open |
@@ -113,17 +113,9 @@ Side effect: the call path uses fewer Python stack frames, so the recursion limi
 
 **Cost:** the test suite now takes about 6s instead of 0.1s, because the differential test runs every benchmark on both engines. **Recursion depth is unchanged** at about 2,450 (Q-02): closures use about as many Python frames per Quill call as the tuned tree-walker.
 
-### Q-03 Only the first syntax error is reported
-
-**Status:** 🟡 Next · **Impact:** Medium · **Opened:** 2026-12-21
-
-The parser stops at the first error. A file with three typos takes three runs to fix.
-
-**Fix:** *panic-mode error recovery*. After an error, skip tokens until a likely statement start (`let`, `fn`, `if`, `}`, ...), record the error, and keep parsing. Report all errors at the end. The resolver could do the same.
-
 ### Q-07 No modules or imports
 
-**Status:** 🔴 Open · **Impact:** Low · **Opened:** 2026-12-21
+**Status:** 🟡 Next · **Impact:** Low · **Opened:** 2026-12-21
 
 A program is one file. Fine for scripts, limiting for anything bigger. An `import "other.quill"` that runs the file and exposes its globals would be the simple version.
 
@@ -148,6 +140,33 @@ Python 3.9 includes a (deprecated) standard-library module named `parser`. Ours 
 ---
 
 ## Resolved
+
+### Q-03 Only the first syntax error is reported
+
+**Status:** 🟢 Resolved 2026-12-30 · **Impact:** Medium · **Opened:** 2026-12-21
+
+The parser stopped at the first error, so a file with three typos took three runs to fix. The resolver and lexer did the same.
+
+**Resolution:** all three stages now collect errors and report them together, followed by `Found N syntax errors.` (capped at 20). One error raises the same exception as before. Several raise a subclass (`ParseErrors(ParseError)`, `ResolveErrors`, `LexErrors`) that carries the list, so existing `except ParseError` code and tests are unaffected. A broken program still never runs.
+
+- **Parser: panic-mode recovery.** When a statement fails, `statement_or_recover()` records the error and `synchronize()` skips ahead. It runs at the top level *and inside every block*, so a typo in a function doesn't hide errors in the rest of it. Skipping stops before:
+  - a statement keyword (`let`, `fn`, `if`, `while`, `for`, `return`, `try`, ...),
+  - the first token on a new line (Quill has no semicolons, so code is line-oriented),
+  - a `}` that closes the enclosing block (left for the block to consume).
+- **Avoiding cascades** (the real difficulty: one mistake must not produce bogus follow-on errors):
+  - A `{` met while skipping is skipped *with its whole block*, so a broken `if x y { ... }` doesn't leave a stray body and `}` behind.
+  - Braces the failed statement had *already opened* are counted first. In `let m = {"a" 1}` the error is at `1`, after the map's `{`, so the next `}` closes the map, not the enclosing block. That was the one cascade the tests found.
+  - Only braces are tracked, not parentheses. An unclosed `(` usually means a forgotten `)`, and skipping to its "match" could swallow the rest of the file.
+  - One report per position: nested unclosed blocks all fail at end of file, and that's reported once.
+  - The parser always makes progress (it skips at least one token), so recovery can't loop forever.
+  - The speculative parse that decides whether `{` starts a map or a block discards errors found while guessing.
+- **Better message found along the way:** `let x =` followed by `fn add(...)` on the next line used to report "Expected a function name or '(' after 'fn'" (the `fn` was read as an anonymous function). Now: `Expected an expression, but found the function definition 'fn add'`.
+- **Resolver:** name errors are recorded and resolving continues. A misspelled name is reported once, at its first (leftmost) use: an assignment's target is now checked before its value. Errors are sorted by position.
+- **Lexer:** stray characters and unknown escapes are recorded and skipped. An unterminated string stops the scan, since everything after it would be garbled.
+
+**Tests:** the key check is that **every single-mistake program in the parser's error tests produces exactly one error**, so recovery can't invent cascades. Plus: tricky shapes (multi-line maps, errors inside lambdas, stray braces, nested unclosed blocks), the error cap, the exception types, multi-error lexer and resolver reports, and a new `tests/test_cli.py` that runs `quill.py` as a subprocess (exit codes, "Found N" summary, nothing runs on error).
+
+**Not done:** errors from different stages aren't combined. Name errors are only checked once the program parses, as in most compilers.
 
 ### Q-06 No way to handle runtime errors
 
