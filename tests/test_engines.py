@@ -147,6 +147,14 @@ print(outer(), g)""",
     "try_stack_overflow_message": "fn f() { return f() }\ntry { f() } catch e { print(e) }",
     "repl_echo_value": "1 + 2",
     "repl_no_echo_for_assign": "let x = 1\nx = 2",
+    # Q-12: rich map keys and cyclic values, through every map code path.
+    "map_keys_rich": 'let g = {}\ng[[0, 1]] = "a"\ng[true] = "t"\ng[1] = "one"\ng[nil] = "n"\nprint(g, g[[0, 1]], g[true], g[1], len(g))',
+    "map_keys_literal_and_order": 'let m = {[2]: 1, {"x": 1, "y": 2}: 2, false: 3}\nprint(m[{"y": 2, "x": 1}], keys(m), values(m))',
+    "map_keys_snapshot_and_loop": 'let p = [1]\nlet m = {p: 1}\npush(p, 2)\nfor k in m { push(k, 9)\nprint(k) }\nprint(m, has(m, [1]), has(m, p))',
+    "map_keys_missing_list_key": 'let m = {[1, 2]: 1}\nprint(m[[2, 1]])',
+    "map_keys_cyclic_error": 'let a = [1]\npush(a, a)\nlet m = {}\nm[a] = 1',
+    "cyclic_print_and_equal": 'let a = [1]\npush(a, a)\nlet b = [1]\npush(b, b)\nprint(a, a == b, a != a, [a] == [b])',
+
 }
 
 

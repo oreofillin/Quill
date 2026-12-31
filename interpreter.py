@@ -207,22 +207,36 @@ def type_name(v):
     return type(v).__name__
 
 
-def quill_equal(a, b):
+def quill_equal(a, b, _comparing=None):
     # Python says True == 1; Quill says a bool only equals a bool.
     if isinstance(a, bool) or isinstance(b, bool):
         return type(a) is type(b) and a == b
     if is_number(a) and is_number(b):
         return a == b
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(quill_equal(x, y) for x, y in zip(a, b))
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(quill_equal(a[k], b[k]) for k in a)
+    if type(a) is type(b) and type(a) in (list, dict):
+        if a is b:
+            return True
+        # A list can contain itself (push(a, a)). If we're already comparing
+        # this exact pair further up, assume they're equal and let the rest
+        # of the comparison decide. That's the standard way to compare
+        # cyclic structures, and it always terminates.
+        pair = (id(a), id(b))
+        if _comparing is None:
+            _comparing = set()
+        elif pair in _comparing:
+            return True
+        _comparing.add(pair)
+        if type(a) is list:
+            return len(a) == len(b) and all(
+                quill_equal(x, y, _comparing) for x, y in zip(a, b))
+        return a.keys() == b.keys() and all(
+            quill_equal(a[k], b[k], _comparing) for k in a)
     if type(a) is not type(b):
         return False
     return a == b
 
 
-def stringify(v, nested=False):
+def stringify(v, nested=False, _open=None):
     if v is None:
         return "nil"
     if v is True:
@@ -231,13 +245,96 @@ def stringify(v, nested=False):
         return "false"
     if isinstance(v, str):
         return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"' if nested else v
-    if isinstance(v, list):
-        return "[" + ", ".join(stringify(x, nested=True) for x in v) + "]"
-    if isinstance(v, dict):
-        return "{" + ", ".join(
-            f"{stringify(k, nested=True)}: {stringify(x, nested=True)}" for k, x in v.items()
-        ) + "}"
+    if isinstance(v, (list, dict)):
+        # A list that contains itself prints as [1, [...]], like Python.
+        _open = set() if _open is None else _open
+        if id(v) in _open:
+            return "[...]" if isinstance(v, list) else "{...}"
+        _open.add(id(v))
+        try:
+            if isinstance(v, list):
+                return "[" + ", ".join(stringify(x, True, _open) for x in v) + "]"
+            return "{" + ", ".join(
+                f"{stringify(key_value(k), True, _open)}: {stringify(x, True, _open)}"
+                for k, x in v.items()) + "}"
+        finally:
+            _open.discard(id(v))
     return str(v)
+
+
+# ---------------------------------------------------------------- map keys
+#
+# Any value can be a map key, and two keys are the same key exactly when
+# Quill's == says they're equal. A Python dict can't do that on its own:
+#   * Python says True == 1, so `true` and `1` would collide.
+#   * Lists and maps are mutable and unhashable.
+# So keys are *encoded* on the way in (map_key) and decoded on the way out
+# (key_value). Strings, numbers, nil and functions are stored as they are,
+# which is the common, fast case. Booleans, lists and maps become a frozen
+# MapKey. A list or map key is a snapshot of its value at that moment:
+# changing the original list later doesn't change (or corrupt) the map.
+
+class MapKey:
+    """A frozen, hashable stand-in for a bool, list or map used as a key."""
+    __slots__ = ("frozen", "items")
+
+    def __init__(self, frozen, items=None):
+        self.frozen = frozen    # what equality and hashing look at
+        self.items = items      # a map key's entries in insertion order
+
+    def __eq__(self, other):
+        return type(other) is MapKey and self.frozen == other.frozen
+
+    def __hash__(self):
+        return hash(self.frozen)
+
+    def value(self):
+        """A fresh Quill value equal to the key (a new list/map each time,
+        so code that gets a key back can't reach inside the map)."""
+        kind, data = self.frozen
+        if kind == "bool":
+            return data
+        if kind == "list":
+            return [key_value(x) for x in data]
+        return {k: key_value(x) for k, x in self.items}
+
+
+_TRUE_KEY, _FALSE_KEY = MapKey(("bool", True)), MapKey(("bool", False))
+
+
+class CyclicKeyError(Exception):
+    """A list or map that contains itself can't be frozen into a key."""
+
+
+def map_key(v):
+    t = type(v)
+    if t is str or t is int or t is float or v is None:
+        return v
+    if t is bool:
+        return _TRUE_KEY if v else _FALSE_KEY
+    if t is list or t is dict:
+        return _freeze(v, set())
+    return v        # functions: compared by identity, like ==
+
+
+def _freeze(v, open_):
+    t = type(v)
+    if t is not list and t is not dict:
+        return map_key(v)
+    if id(v) in open_:
+        raise CyclicKeyError()
+    open_.add(id(v))
+    if t is list:
+        key = MapKey(("list", tuple(_freeze(x, open_) for x in v)))
+    else:           # a map's own keys are already encoded
+        items = tuple((k, _freeze(x, open_)) for k, x in v.items())
+        key = MapKey(("map", frozenset(items)), items)
+    open_.discard(id(v))
+    return key
+
+
+def key_value(k):
+    return k.value() if type(k) is MapKey else k
 
 
 # --------------------------------------------------------- binary operators
@@ -471,7 +568,7 @@ class Interpreter:
         if isinstance(iterable, (list, str)):
             items = list(iterable)     # snapshot: mutating the list mid-loop is safe
         elif isinstance(iterable, dict):
-            items = list(iterable)     # maps loop over their keys
+            items = [key_value(k) for k in iterable]   # maps loop over their keys
         else:
             raise QuillRuntimeError(
                 f"Can't loop over a {type_name(iterable)}", stmt.in_token)
@@ -604,12 +701,15 @@ class Interpreter:
         return result
 
     def _checked_key(self, key, token):
-        # Only strings and numbers: they're immutable, and excluding bools
-        # avoids Python's True == 1 making `true` and `1` the same key.
-        if not (isinstance(key, str) or is_number(key)):
+        """Encode any value as a map key (see map_key)."""
+        t = type(key)
+        if t is str or t is int or t is float:     # the common case, inlined
+            return key
+        try:
+            return map_key(key)
+        except CyclicKeyError:
             raise QuillRuntimeError(
-                f"Map keys must be strings or numbers, got {type_name(key)}", token)
-        return key
+                f"A {type_name(key)} that contains itself can't be a map key", token)
 
     def _checked_index(self, target, index, bracket):
         if not isinstance(target, (list, str)):
@@ -630,7 +730,7 @@ class Interpreter:
             key = self._checked_key(index, expr.bracket)
             if key not in target:
                 raise QuillRuntimeError(
-                    f"Key {stringify(key, nested=True)} not found in map. "
+                    f"Key {stringify(index, nested=True)} not found in map. "
                     f"Use has(map, key) to check first", expr.bracket)
             return target[key]
         return target[self._checked_index(target, index, expr.bracket)]

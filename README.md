@@ -38,7 +38,7 @@ Requires Python 3.9+ (tested on 3.9 through 3.13; see [Python versions](#python-
 python3 quill.py examples/fib.quill      # run a program
 python3 quill.py                         # interactive REPL
 python3 quill.py --tree examples/fib.quill    # same, on the reference tree-walker
-python3 -m unittest discover -s tests -t .   # run the 208 tests
+python3 -m unittest discover -s tests -t .   # run the 221 tests
 python3 benchmarks/run.py                    # benchmarks vs. baseline
 ```
 
@@ -75,7 +75,7 @@ The REPL has line editing, and the arrow keys recall earlier lines, including fr
 | Anonymous fns  | `map(xs, fn(x) { return x * 2 })`, `fn() { ... }()`   |
 | Errors         | `try { ... } catch err { ... }`, `throw "msg"`, `throw {"code": 1}` |
 | Lists          | `[1, 2, 3]`, `xs[0]`, `xs[-1]`, `xs[0] = 5`, `a + b`  |
-| Maps           | `{"a": 1, 2: "b"}`, `m["a"]`, `m["new"] = 3`          |
+| Maps           | `{"a": 1, 2: "b"}`, `m["a"]`, `m["new"] = 3`, any key: `grid[[x, y]] = "wall"` |
 | Comments       | `# to end of line`                                    |
 
 **Built-ins** (38, all in [`stdlib.py`](stdlib.py)):
@@ -103,7 +103,8 @@ print(join(map(sort(words, len), upper), " "))   # THE FOX QUICK BROWN
 - **Equality is type-strict.** `true == 1` is `false` (Python says `True`), while `1 == 1.0` is `true`.
 - **`and` / `or` short-circuit and return values**, so `name or "anonymous"` works.
 - **Lexical scoping with closures.** A function sees the variables where it was *defined*, not where it was called. A `for` loop gives each iteration a fresh variable, so closures created in a loop capture that iteration's value.
-- **Map keys are strings or numbers.** Excluding booleans avoids Python's `True == 1` turning `true` and `1` into the same key.
+- **Any value can be a map key, and two keys match exactly when `==` says they're equal.** So `true` and `1` are different keys (Python would merge them), `1` and `1.0` are the same key, and `grid[[2, 1]]` looks up by value. A list or map used as a key is a **snapshot**: changing the original list afterwards doesn't change the key or corrupt the map. Functions are keyed by identity.
+- **A list can contain itself** (`push(a, a)`). It prints as `[1, [...]]`, and `==` on such lists still terminates.
 - **Looping over a list iterates over a snapshot**, so pushing to a list inside its own `for` loop is safe.
 - **No semicolons.** Statements end where the grammar says they do. A call's `(` must be on the same line as the function name, so a line starting with `(` always begins a new statement.
 
@@ -155,7 +156,7 @@ Recursion goes about 104,000 calls deep on Python 3.11+ (about 50,000 on 3.9/3.1
 | [`resolver.py`](resolver.py) | Static name checks; binds each variable to its scope | ~320 |
 | [`compiler.py`](compiler.py) | Compiles the AST to Python closures (default engine) | ~630 |
 | [`deepstack.py`](deepstack.py) | Runs programs on a big-stack thread so deep recursion works | ~140 |
-| [`interpreter.py`](interpreter.py) | Values, scopes; reference tree-walking engine | ~660 |
+| [`interpreter.py`](interpreter.py) | Values, scopes, map keys; reference tree-walking engine | ~760 |
 | [`stdlib.py`](stdlib.py) | The 38 built-in functions, shared by both engines | ~470 |
 | [`quill.py`](quill.py) | CLI: run files, REPL (line editing, history), `--tree`, `--help` | ~170 |
 | [`errors.py`](errors.py) | Shared error type with source-line display | ~60 |
@@ -280,7 +281,7 @@ Each step was profile-driven (`cProfile`), and the benchmark runner fails if any
 
 ## Tests
 
-208 tests cover each stage: error recovery (every single-mistake program must give *exactly one* error, so recovery can't invent cascades), the command line end to end (exit codes, `--help`, unreadable files), error display (caret placement with tabs), README accuracy (test count, line counts, links), error handling (including recovering from stack overflow), the standard library (including callbacks into Quill code on both engines), anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
+221 tests cover each stage: error recovery (every single-mistake program must give *exactly one* error, so recovery can't invent cascades), the command line end to end (exit codes, `--help`, unreadable files), error display (caret placement with tabs), README accuracy (test count, line counts, links), error handling (including recovering from stack overflow), the standard library (including callbacks into Quill code on both engines), map keys of every type (including snapshots and self-containing lists), anonymous functions, deep recursion, precedence and associativity, the resolver's static checks (including that *nothing runs* when a name is wrong), lexical scoping and closures, loop semantics, type-strict equality, every error message and its location, and that every example program runs.
 
 The suite runs against **either engine**, and both must pass:
 
@@ -297,11 +298,11 @@ Every version below passes the full suite on **both engines**, and runs the benc
 
 | Python | Tests (both engines) | Max recursion | Peak memory, runaway recursion | Benchmarks vs. baseline |
 |---|---|---|---|---|
-| 3.9 | ✅ 208 | ~50,000 calls | ~320 MB | 6.1× |
-| 3.10 | ✅ 208 | ~50,000 calls | ~395 MB | 7.9× |
-| 3.11 | ✅ 208 | **~104,000 calls** | ~230 MB | 10.7× |
-| 3.12 | ✅ 208 | **~104,000 calls** | ~220 MB | 12.0× |
-| 3.13 | ✅ 208 | **~104,000 calls** | ~230 MB | 11.5× |
+| 3.9 | ✅ 221 | ~50,000 calls | ~320 MB | 6.1× |
+| 3.10 | ✅ 221 | ~50,000 calls | ~395 MB | 7.9× |
+| 3.11 | ✅ 221 | **~104,000 calls** | ~230 MB | 10.7× |
+| 3.12 | ✅ 221 | **~104,000 calls** | ~220 MB | 12.0× |
+| 3.13 | ✅ 221 | **~104,000 calls** | ~230 MB | 11.5× |
 
 Why the versions differ:
 - **Speed:** CPython itself got faster (3.11's adaptive interpreter), so the same Quill code runs about 2× faster on 3.12 than on 3.9.

@@ -33,7 +33,7 @@ against both engines and requires identical behaviour.
 from interpreter import (
     BINARY_OPS, Builtin, Environment, Interpreter, QuillFunction,
     QuillRuntimeError, StackOverflowError, ThrownError, _FAST_EQ, _NUM, _add, _compare_error, _arith_error,
-    arity_error, catchable, caught_value, quill_equal, stringify, type_name,
+    arity_error, catchable, caught_value, key_value, quill_equal, stringify, type_name,
 )
 from lexer import TokenType as T
 import nodes as N
@@ -168,8 +168,10 @@ class Compiler:
         name, in_token = node.var.value, node.in_token
         def for_(env):
             items = iterable(env)
-            if isinstance(items, (list, str, dict)):
-                items = list(items)    # snapshot; maps loop over their keys
+            if isinstance(items, (list, str)):
+                items = list(items)    # snapshot: mutating it mid-loop is safe
+            elif isinstance(items, dict):
+                items = [key_value(k) for k in items]   # maps loop over their keys
             else:
                 raise QuillRuntimeError(f"Can't loop over a {type_name(items)}", in_token)
             for item in items:
@@ -410,7 +412,7 @@ class Compiler:
                 key = interp._checked_key(i, tok)
                 if key not in t:
                     raise QuillRuntimeError(
-                        f"Key {stringify(key, nested=True)} not found in map. "
+                        f"Key {stringify(i, nested=True)} not found in map. "
                         f"Use has(map, key) to check first", tok)
                 return t[key]
             return t[interp._checked_index(t, i, tok)]

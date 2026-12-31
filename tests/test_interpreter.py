@@ -492,8 +492,10 @@ counts
     def test_errors(self):
         cases = [
             ('{"a": 1}["b"]', 'Key "b" not found in map'),
-            ("{[1]: 2}", "Map keys must be strings or numbers, got list"),
-            ("{true: 2}", "Map keys must be strings or numbers, got bool"),
+            ("{[1]: 2}[[2]]", "Key [2] not found in map"),
+            ("{true: 2}[1]", "Key 1 not found in map"),
+            ("let a = [1]\npush(a, a)\n{a: 1}", "A list that contains itself can't be a map key"),
+            ("let m = {}\nm[\"me\"] = m\nremove({}, m)", "A map that contains itself can't be a map key"),
             ('remove({}, "x")', 'Key "x" not found'),
             ("keys([1])", "keys() needs a map, got list"),
             ("for x in 5 { }", "Can't loop over a number"),
@@ -504,6 +506,69 @@ counts
             with self.subTest(src=src), self.assertRaises(QuillRuntimeError) as ctx:
                 run(src)
             self.assertIn(msg, str(ctx.exception))
+
+
+class MapKeyTests(unittest.TestCase):
+    """Q-12: any value can be a key; keys match exactly when == says so."""
+
+    def test_list_keys_by_value(self):
+        self.assertEqual(out('let g = {}\ng[[2, 1]] = "wall"\nprint(g[[2, 1]], has(g, [2, 1]), has(g, [1, 2]))'),
+                         ["wall true false"])
+
+    def test_bool_and_nil_keys_dont_collide_with_numbers(self):
+        self.assertEqual(out('let m = {true: "t", 1: "one", false: "f", 0: "zero", nil: "n"}\n'
+                             'print(len(m), m[true], m[1], m[false], m[0], m[nil])'),
+                         ['5 t one f zero n'])
+
+    def test_int_and_float_are_one_key_like_equals(self):
+        self.assertEqual(out('let m = {1: "a"}\nm[1.0] = "b"\nprint(m, len(m))'), ['{1: "b"} 1'])
+
+    def test_nested_bools_stay_distinct(self):
+        self.assertEqual(out("print(has({[true]: 1}, [1]), has({[1]: 1}, [true]), {[true]: 1}[[true]])"),
+                         ["false false 1"])
+
+    def test_key_is_a_snapshot(self):
+        # Mutating the original list afterwards doesn't change the stored key.
+        src = 'let p = [1, 2]\nlet m = {p: "x"}\npush(p, 3)\nprint(has(m, [1, 2]), has(m, p), m)'
+        self.assertEqual(out(src), ['true false {[1, 2]: "x"}'])
+
+    def test_keys_handed_out_are_copies(self):
+        src = ('let m = {[1]: "x"}\nfor k in m { push(k, 2) }\nlet ks = keys(m)\npush(ks[0], 3)\n'
+               'print(m, has(m, [1]))')
+        self.assertEqual(out(src), ['{[1]: "x"} true'])
+
+    def test_map_keys_ignore_order(self):
+        self.assertEqual(out('let m = {{"x": 1, "y": 2}: "pt"}\nprint(m[{"y": 2, "x": 1}], keys(m))'),
+                         ['pt [{"x": 1, "y": 2}]'])
+
+    def test_function_keys_by_identity(self):
+        src = ("fn f() { return 1 }\nfn g() { return 1 }\nlet m = {f: 1}\n"
+               "print(has(m, f), has(m, g), has(m, fn() { return 1 }))")
+        self.assertEqual(out(src), ["true false false"])
+
+    def test_remove_and_maps_equal_with_rich_keys(self):
+        src = ('let m = {[1, 2]: "a", true: "b"}\nprint(remove(m, [1, 2]), m)\n'
+               'print({[1]: 1, nil: 2} == {nil: 2, [1]: 1}, {[1]: 1} == {[true]: 1})')
+        self.assertEqual(out(src), ['a {true: "b"}', "true false"])
+
+    def test_has_with_a_cyclic_value_is_false(self):
+        self.assertEqual(out("let a = [1]\npush(a, a)\nprint(has({[1]: 1}, a))"), ["false"])
+
+
+class CyclicValueTests(unittest.TestCase):
+    """A list or map can contain itself (push(a, a)); nothing may crash."""
+
+    def test_print_shows_dots_like_python(self):
+        self.assertEqual(out('let a = [1]\npush(a, a)\nprint(a)\nlet m = {"k": 1}\nm["me"] = m\nprint(m)'),
+                         ['[1, [...]]', '{"k": 1, "me": {...}}'])
+
+    def test_shared_but_not_cyclic_prints_fully(self):
+        self.assertEqual(out("let x = [1]\nprint([x, x])"), ["[[1], [1]]"])
+
+    def test_equality_terminates(self):
+        src = ("let a = [1]\npush(a, a)\nlet b = [1]\npush(b, b)\nlet c = [2]\npush(c, c)\n"
+               "print(a == a, a == b, a == c, contains([a], b))")
+        self.assertEqual(out(src), ["true true false true"])
 
 
 class SplitTests(unittest.TestCase):

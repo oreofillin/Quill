@@ -30,7 +30,9 @@ Small rough edges: things that work but feel unfinished, like a confusing messag
 | [P-09](#p-09-only-tested-on-python-39) | Only tested on Python 3.9 | Tooling | 2026-12-30 | 🟢 Fixed 2026-12-30 |
 | [P-10](#p-10-an-empty-quill_engine-breaks-the-test-run) | An empty `QUILL_ENGINE` breaks the test run | Tests | 2026-12-30 | 🟢 Fixed 2026-12-30 |
 | [P-11](#p-11-recursion-cap-leaves-311-headroom-unused) | Recursion cap leaves 3.11+ headroom unused | Performance | 2026-12-30 | 🟢 Fixed 2026-12-30 |
-| [P-12](#p-12-ci-python-39-job-fails-on-ubuntu-latest) | CI: Python 3.9 job fails on `ubuntu-latest` | Tooling | 2026-12-30 | 🟢 Fixed 2026-12-30 (confirm on next push) |
+| [P-12](#p-12-ci-python-39-job-fails-on-ubuntu-latest) | CI: Python 3.9 job fails on `ubuntu-latest` | Tooling | 2026-12-30 | 🟢 Fixed 2026-12-30 (confirmed: CI green on `60453aa`) |
+| [P-13](#p-13--on-a-list-that-contains-itself-crashes-quill) | `==` on a list that contains itself crashes Quill | Runtime | 2026-12-30 | 🟢 Fixed 2026-12-30 |
+| [P-14](#p-14-printing-a-list-that-contains-itself-says-stack-overflow) | Printing a list that contains itself says "Stack overflow" | Runtime | 2026-12-30 | 🟢 Fixed 2026-12-30 |
 
 ---
 
@@ -42,9 +44,25 @@ Nothing open.
 
 ## Fixed
 
+### P-13 `==` on a list that contains itself crashes Quill
+
+**Fixed:** 2026-12-30 · **Found:** 2026-12-30, while working on Q-12 (lists as map keys)
+
+`let a = [1]`, `push(a, a)`, `print(a == a)` crashed with a raw Python `RecursionError` traceback. `quill_equal` recursed into the list forever, and nothing turned that into a Quill error. Comparing *two* such lists (`a == b`), or `contains([a], b)`, did the same.
+
+**Fix:** `quill_equal` returns true at once for the same object, and it tracks which pairs of lists/maps it's already comparing. Meeting a pair again means a cycle, so it assumes "equal so far" and lets the rest of the comparison decide. That's the standard way to compare cyclic structures, and it always terminates: `a == b` is true for two lists with the same shape, and false if any element differs.
+
+### P-14 Printing a list that contains itself says "Stack overflow"
+
+**Fixed:** 2026-12-30 · **Found:** 2026-12-30, with P-13
+
+`print(a)` for that list reported `Stack overflow: too much recursion`, which is clean but misleading, since the program has no recursion.
+
+**Fix:** `stringify` tracks the lists/maps it's currently printing and shows a repeat as `[...]` or `{...}`, like Python: `[1, [...]]`. A list that is shared but not cyclic (`[x, x]`) still prints in full.
+
 ### P-12 CI: Python 3.9 job fails on `ubuntu-latest`
 
-**Fixed:** 2026-12-30 (confirm on the next CI run) · **Found:** 2026-12-30, on the first CI run (commit `1c17c96`)
+**Fixed:** 2026-12-30 (confirmed: all 10 jobs green on `60453aa`) · **Found:** 2026-12-30, on the first CI run (commit `1c17c96`)
 
 9 of 10 CI jobs passed. `ubuntu-latest / Python 3.9` failed in `setup-python`, before any Quill code ran: *"The version '3.9' with architecture 'x64' was not found for Ubuntu 26.04."* `ubuntu-latest` now means Ubuntu 26.04, and Python 3.9 went end-of-life in October 2025, before that release, so no 3.9 build exists for it. The pre-push check of [actions/python-versions](https://github.com/actions/python-versions)' `versions-manifest.json` looked at OS and CPU but not the OS *release*. That's the lesson: `-latest` runner labels move.
 

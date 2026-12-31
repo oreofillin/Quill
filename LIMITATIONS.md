@@ -28,7 +28,7 @@ Small rough edges (messages, CLI and REPL niceties, docs) are tracked separately
 | [Q-09](#q-09-error-caret-misaligns-on-tab-indented-lines) | Error caret misaligns on tab-indented lines | Errors | Low | 🟢 Resolved 2026-12-30 (→ [P-02](POLISH.md#p-02-error-caret-misaligns-on-tab-indented-lines)) |
 | [Q-10](#q-10-parserpy-shares-a-name-with-an-old-stdlib-module) | `parser.py` shares a name with an old stdlib module | Code health | Low | 🟢 Resolved 2026-12-30 (→ [P-03](POLISH.md#p-03-parserpy-shares-a-name-with-an-old-stdlib-module)) |
 | [Q-11](#q-11-no-string-split) | No string `split()` | Built-ins | Medium | 🟢 Resolved 2026-12-21 |
-| [Q-12](#q-12-map-keys-limited-to-strings-and-numbers) | Map keys limited to strings and numbers | Language | — | ⚪ By design |
+| [Q-12](#q-12-map-keys-limited-to-strings-and-numbers) | Map keys limited to strings and numbers | Language | Low | 🟢 Resolved 2026-12-30 (was ⚪ By design) |
 
 ---
 
@@ -124,6 +124,24 @@ A program is one file. Fine for scripts, limiting for anything bigger. An `impor
 ---
 
 ## Resolved
+
+### Q-12 Map keys limited to strings and numbers
+
+**Status:** 🟢 Resolved 2026-12-30 (listed as ⚪ By design until then) · **Impact:** Low
+
+Booleans, lists, maps and `nil` couldn't be map keys. The reasons given: lists and maps are mutable, so their hash could change while stored as a key, and Python treats `True == 1`, which would merge `{true: "a", 1: "b"}` into one entry. Both reasons were real, but they were problems with *Python's* dict, not reasons for Quill to forbid the keys. Grid coordinates (`{[x, y]: "wall"}`) are a common need that the rule blocked.
+
+**Resolution: any value can be a key, and two keys are the same key exactly when Quill's `==` says they're equal.**
+- **How:** keys are encoded on the way into the Python dict (`map_key`) and decoded on the way out (`key_value`). Strings, numbers, `nil` and functions are stored as-is. That's the common case, and it's inlined, so map benchmarks are unchanged. Booleans, lists and maps become a frozen, hashable `MapKey`.
+- **`true` vs `1`:** booleans are wrapped, so they never collide with numbers, even nested (`[true]` vs `[1]`). `1` and `1.0` *are* one key, because `1 == 1.0` in Quill.
+- **Mutability, the old objection:** a list or map key is frozen as a **snapshot** when it's used. Mutating the original list later can't change the stored key or corrupt the map. `keys()` and `for k in m` hand out fresh copies for the same reason.
+- **Map keys** compare without regard to order (`{"x": 1, "y": 2}` and `{"y": 2, "x": 1}` are one key), like `==`. **Functions** are keyed by identity, like `==`.
+- **A list that contains itself** can't be frozen. Using it as a key is a clear runtime error ("A list that contains itself can't be a map key"), and `has()` simply returns false.
+- Errors such as `Key [2, 1] not found in map` show the key as written.
+
+**Found and fixed along the way** (both in [POLISH.md](POLISH.md)): `==` on a list that contains itself crashed Quill with a raw Python traceback (P-13), and printing one reported a misleading "Stack overflow" (P-14).
+
+**Tests:** 13 new behaviour tests (keys by value, bool/number separation, snapshots, copies handed out, order-free map keys, function identity, `remove`/`==` with rich keys, cyclic values) and 6 differential cases. Three injected bugs (bools stored unwrapped, the compiled `for` loop not decoding keys, no cycle guard in `==`) were each caught by both the direct and the differential tests.
 
 ### Q-08 REPL has no line editing or history
 
@@ -291,6 +309,4 @@ Each Quill call used about 4 Python stack frames, and Python's recursion limit w
 
 ## By design
 
-### Q-12 Map keys limited to strings and numbers
-
-Booleans, lists, maps and `nil` can't be map keys. Lists and maps are mutable, so their hash could change while they're stored as a key. Booleans are excluded because Python treats `True == 1`, which would make `{true: "a", 1: "b"}` silently collapse into one entry. Strings and numbers cover nearly all real uses.
+Nothing here right now. Q-12 was listed here until 2026-12-30 (see Resolved).

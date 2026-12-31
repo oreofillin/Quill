@@ -26,8 +26,9 @@ import math
 import time
 from decimal import ROUND_HALF_UP, Decimal
 
-from interpreter import (Builtin, QuillFunction, QuillRuntimeError, arity_error,
-                         is_number, is_truthy, quill_equal, stringify, type_name)
+from interpreter import (Builtin, CyclicKeyError, QuillFunction, QuillRuntimeError, arity_error,
+                         is_number, is_truthy, key_value, map_key, quill_equal, stringify,
+                         type_name)
 
 BUILTINS = []          # (name, arity, fn), installed by Interpreter.__init__
 
@@ -359,7 +360,7 @@ def need_map(name, v, tok):
 @builtin("keys", 1)
 def _keys(interp, args, tok):
     need_map("keys", args[0], tok)
-    return list(args[0].keys())
+    return [key_value(k) for k in args[0]]
 
 
 @builtin("values", 1)
@@ -371,8 +372,10 @@ def _values(interp, args, tok):
 @builtin("has", 2)
 def _has(interp, args, tok):
     need_map("has", args[0], tok)
-    key = args[1]
-    return (isinstance(key, str) or is_number(key)) and key in args[0]
+    try:
+        return map_key(args[1]) in args[0]
+    except CyclicKeyError:      # can't be a key, so it isn't one
+        return False
 
 
 @builtin("remove", 2)
@@ -380,7 +383,7 @@ def _remove(interp, args, tok):
     need_map("remove", args[0], tok)
     key = interp._checked_key(args[1], tok)
     if key not in args[0]:
-        raise QuillRuntimeError(f"Key {stringify(key, nested=True)} not found in map", tok)
+        raise QuillRuntimeError(f"Key {stringify(args[1], nested=True)} not found in map", tok)
     return args[0].pop(key)
 
 
